@@ -24,7 +24,7 @@ Machine rows (once you have other machines) have no template: they show the line
 | `{branch}` | The git branch of the workspace's folder. Drawn muted. Left out when the row already goes by it (`main`, `brave-river`). | yes | | | |
 | `{home}` | `⌂`, muted, for a workspace in its repository's own checkout (not a worktree); nothing otherwise. | yes | | | |
 | `{machine}` | The workspace's machine; nothing on this machine. | yes | yes | yes | |
-| `{window}` | `index:name` (`0:zsh`). An unnamed window goes by its focused pane's `{summary}`. | | yes | yes | yes |
+| `{window}` | `index:name` (`0:zsh`). An unnamed window goes by its focused pane's `{summary}`, except on a split window's own row in the tree, which is just its index (`1`), since its panes' rows say what each is doing. | | yes | yes | yes |
 | `{panes}` | A split window's shape and pane count, muted: `◫3` (side by side), `⊟2` (stacked), `⊞4` (both), with ` Z` while a pane is zoomed. Nothing for a one-pane window. | | yes | | |
 | `{pane_count}` | A split window's pane count (`3`). Nothing for a one-pane window. | | yes | | |
 | `{pane}` | The pane's terminal address (`t7`, `vps/t7`). | | | yes | yes |

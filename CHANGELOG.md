@@ -8,6 +8,7 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 ### Changed
 
 - Sidebar and tree chooser: a pane row shows what its agent says it's doing (Claude Code's session title) instead of only `claude-code`, and an unnamed window goes by that too, without the agent's spinner. New row token `{summary}`, which the default `pane_row` uses.
+- Sidebar and tree chooser: a split window's row no longer repeats its focused pane's title; unless you named it, it shows its number and pane count (`1 ◫3`), and each pane's row below says what that pane is doing.
 
 ## [0.1.4] - 2026-11-29
 

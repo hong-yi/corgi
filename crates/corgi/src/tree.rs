@@ -489,7 +489,13 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
                 state: status::rollup(win_terms),
                 workspace: label.clone(),
                 machine: s.machine.clone(),
-                window,
+                // A split window's panes have rows of their own saying what each is doing,
+                // so unless you named it, it's just its number (and `{panes}`: `1 ◫3`), not
+                // whichever pane has focus.
+                window: match &w.name {
+                    None if panes.len() > 1 => (wi + i.base).to_string(),
+                    _ => window,
+                },
                 panes: panes.len(),
                 shape: w.root.shape(),
                 zoomed: w.zoomed && panes.len() > 1,
@@ -653,6 +659,37 @@ mod tests {
     }
 
     #[test]
+    fn a_split_window_goes_by_its_number_unless_named() {
+        let r = run(&Fold::default(), "");
+        let w1 = r
+            .iter()
+            .find(|r| matches!(&r.target, Some(Target::Window { win, .. }) if win == "w1"));
+        assert_eq!(w1.unwrap().window, "0", "not its focused pane's name");
+        let mut d = doc();
+        d.workspaces[0].windows[0].name = Some("edit".into());
+        let (t, b) = (terms(), HashMap::new());
+        let name = |p: &str| format!("sh-{p}");
+        let i = Inputs {
+            doc: &d,
+            terminals: &t,
+            name: &name,
+            branches: &b,
+            current: ("s1", "w1", "t2"),
+            repos: &HashMap::new(),
+            label: &|s| Label::plain(s.label()),
+            folder: &|s| s.folder.clone(),
+            machines: &[],
+            host: "mac",
+            base: 0,
+        };
+        let r = rows(&i, &Fold::default(), "");
+        let w1 = r
+            .iter()
+            .find(|r| matches!(&r.target, Some(Target::Window { win, .. }) if win == "w1"));
+        assert_eq!(w1.unwrap().window, "0:edit", "a name you gave it stays");
+    }
+
+    #[test]
     fn workspaces_open_windows_closed_by_default() {
         let r = run(&Fold::default(), "");
         assert_eq!(
@@ -660,7 +697,7 @@ mod tests {
             [
                 "▾corgi",
                 "  ▾corgi",
-                "    ▸0:sh-t2",
+                "    ▸0",
                 "     1:sh-t3",
                 "▾api",
                 "  ▾api",
@@ -847,7 +884,7 @@ mod tests {
             [
                 "▾corgi",
                 "  ▾corgi",
-                "    ▾0:sh-t2",
+                "    ▾0",
                 "       sh-t1",
                 "       claude-code",
                 "     1:sh-t3",
@@ -872,7 +909,7 @@ mod tests {
         f.toggle(&Target::Workspace("s1".into()));
         assert_eq!(
             texts(&run(&f, "claude")),
-            ["▾corgi", "  ▾corgi", "    ▾0:sh-t2", "       claude-code"],
+            ["▾corgi", "  ▾corgi", "    ▾0", "       claude-code"],
             "found inside closed rows"
         );
         assert_eq!(
