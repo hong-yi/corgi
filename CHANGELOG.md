@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-11-29
+
 ### Added
 
 - Sidebar: workspaces are listed under a heading for their repository, its own checkout (marked `⌂`) and its worktrees side by side, or for their folder outside git. A heading folds, shows how many of its agents wait for you (`● 2`), goes to its workspace on `Enter`, and has a menu (`m`) to make another workspace or a worktree there.
