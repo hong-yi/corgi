@@ -52,10 +52,23 @@ Machines and templates come from core; the lists fill in a moment after the dial
 ### How a workspace is named
 
 A name you give it always wins. Without one, a workspace takes the name of the git checkout its
-first pane is in now (`~/src/corgi/crates` shows as `corgi`), else the folder's last part. In a
-linked git worktree, the repository's name comes first: a worktree at
-`~/.corgi/worktrees/corgi/feat-login` shows as `corgi/feat-login`. When that pane changes folder,
-the name follows.
+first pane is in now (`~/src/corgi/crates` shows as `corgi`), else the folder's last part. When
+that pane changes folder, the name follows.
+
+In a linked git worktree, the name is the repository's, then what the worktree is for:
+
+1. what its agent is doing, from the title the agent sets (Claude Code's `✳ Fix login redirect`
+   gives `corgi-fix-login-redirect`). It's lowercased, with anything but letters and digits made
+   `-`, and at most 32 characters. A title is taken once it has stayed the same for 5 seconds, and
+   stays when the agent clears it;
+2. else its branch (`feat/login` gives `corgi-feat-login`), a generated one trimmed
+   (`worktree/brave-river-1a2b` gives `corgi-brave-river`);
+3. else its folder.
+
+In the sidebar and the tree chooser, workspaces are listed under their repository's heading, and
+there the repository's part is left out (`fix-login-redirect`). One in the repository's own
+checkout goes by its branch there (`main`, marked `⌂`); a second one at the same place shows as
+`main #2`. The status line, menus and window title use the whole name.
 
 To go back to the automatic name, rename it to an empty name.
 

@@ -89,6 +89,32 @@ fn expand(template: &str, state: Option<Span<'static>>, get: &dyn Fn(&str) -> Op
     spans
 }
 
+/// The mark after a workspace in its repository's own checkout (`{home}`).
+pub const HOME: &str = "⌂";
+
+/// The last `needle` in the plain text of `body`, drawn muted.
+fn mute(body: &mut Vec<Span<'static>>, needle: &str, t: &Theme) {
+    let Some(k) = body
+        .iter()
+        .rposition(|s| s.style == Style::default() && s.content.contains(needle))
+    else {
+        return;
+    };
+    let text = body[k].content.to_string();
+    let at = text.rfind(needle).unwrap_or(0);
+    let (before, rest) = text.split_at(at);
+    let (n, after) = rest.split_at(needle.len());
+    let mut parts = Vec::new();
+    if !before.is_empty() {
+        parts.push(Span::raw(before.to_string()));
+    }
+    parts.push(Span::styled(n.to_string(), Style::new().fg(t.muted)));
+    if !after.is_empty() {
+        parts.push(Span::raw(after.to_string()));
+    }
+    body.splice(k..=k, parts);
+}
+
 pub fn glyph(state: Option<Agent>, indicators: Indicators, t: &Theme) -> Option<Span<'static>> {
     state.map(|a| Span::styled(status::glyph(a, indicators), Style::new().fg(status::color(a, t))))
 }
@@ -174,13 +200,50 @@ pub fn tree_line(
             }
             return (spans, row.foldable.then_some(col));
         }
+        Some(Target::Repo(_)) => {
+            // A repository's heading: its name, and how many of its agents wait for you.
+            let mut spans = vec![
+                indent.clone(),
+                Span::styled(arrow, Style::new().fg(t.muted)),
+                Span::raw(" "),
+                Span::styled(row.workspace.clone(), Style::new().add_modifier(Modifier::BOLD)),
+            ];
+            if row.waiting > 0
+                && let Some(g) = glyph(Some(Agent::Blocked), ind, t)
+            {
+                spans.push(Span::raw(" "));
+                spans.push(g);
+                spans.push(Span::styled(format!(" {}", row.waiting), Style::new().fg(t.muted)));
+            } else if !row.open
+                && let Some(g) = glyph(row.state, ind, t)
+            {
+                // Folded: what's under it, rolled up.
+                spans.push(Span::raw(" "));
+                spans.push(g);
+            }
+            return (spans, row.foldable.then_some(col));
+        }
         Some(Target::Workspace(_)) => &cfg.workspace_row,
         Some(Target::Window { .. }) => &cfg.window_row,
         _ => &cfg.pane_row,
     };
+    // Under its heading, a workspace often goes by its branch (`main`, `brave-river`): then it
+    // needn't say it twice.
+    let base = row.workspace.split(" #").next().unwrap_or(&row.workspace);
+    let branch = row
+        .branch
+        .clone()
+        .filter(|b| b != base && crate::worktree::branch_name(b) != base);
+    // A split window: its shape and pane count (`◫3`), and ` Z` while zoomed. Nothing for one pane.
+    let badge = row
+        .shape
+        .map(|s| format!("{}{}{}", s.glyph(), row.panes, if row.zoomed { " Z" } else { "" }));
     let get = |k: &str| match k {
+        "panes" => badge.clone(),
+        "pane_count" => (row.panes > 1).then(|| row.panes.to_string()),
         "workspace" => Some(row.workspace.clone()),
-        "branch" => row.branch.clone(),
+        "branch" => branch.clone(),
+        "home" => row.home.then(|| HOME.to_string()),
         "machine" => row.machine.clone(),
         "window" => Some(row.window.clone()),
         "pane" => Some(row.pane.clone()),
@@ -189,19 +252,20 @@ pub fn tree_line(
         k => k.strip_prefix("label:").and_then(|l| row.labels.get(l).cloned()),
     };
     let mut spans = vec![indent, Span::styled(arrow, Style::new().fg(t.muted)), Span::raw(" ")];
-    // A worktree of the workspace above it.
-    if row.worktree && matches!(row.target, Some(Target::Workspace(_))) {
-        spans.push(Span::styled("↳ ", Style::new().fg(t.muted)));
-    }
     let mut body = expand(template, glyph(row.state, ind, t), &get);
-    // The branch reads as secondary.
-    if let Some(b) = &row.branch
-        && let Some(last) = body.last_mut()
-        && last.content.ends_with(b.as_str())
+    // The branch and the home mark read as secondary.
+    if matches!(row.target, Some(Target::Workspace(_))) {
+        if let Some(b) = &branch {
+            mute(&mut body, b, t);
+        }
+        if row.home {
+            mute(&mut body, HOME, t);
+        }
+    }
+    if let Some(b) = &badge
+        && matches!(row.target, Some(Target::Window { .. }))
     {
-        let text = last.content.to_string();
-        *last = Span::raw(text[..text.len() - b.len()].to_string());
-        body.push(Span::styled(b.clone(), Style::new().fg(t.muted)));
+        mute(&mut body, b, t);
     }
     spans.extend(body);
     (spans, row.foldable.then_some(col))
@@ -556,6 +620,56 @@ mod tests {
         assert_eq!(s.iter().map(|s| s.content.as_ref()).collect::<String>(), "proj ");
     }
 
+    #[test]
+    fn a_split_window_shows_its_shape_and_pane_count() {
+        use crate::layout::Shape;
+        let theme = builtin("catppuccin-mocha").unwrap();
+        let cfg = Sidebar::default();
+        let win = |panes: usize, shape: Option<Shape>, zoomed: bool| Row {
+            target: Some(Target::Window {
+                ws: "s1".into(),
+                win: "w1".into(),
+            }),
+            depth: 1,
+            foldable: panes > 1,
+            window: "1:zsh".into(),
+            panes,
+            shape,
+            zoomed,
+            ..Default::default()
+        };
+        let line = |r: &Row| {
+            let (spans, _) = tree_line(r, "└─", &cfg, &theme, Indicators::Dots);
+            let text: String = spans.iter().map(|s| s.content.to_string()).collect();
+            (text.trim_end().to_string(), spans)
+        };
+        let (text, spans) = line(&win(3, Some(Shape::Side), false));
+        assert_eq!(text, "└─▸ 1:zsh ◫3");
+        let badge = spans.iter().find(|s| s.content == "◫3").expect("its own span");
+        assert_eq!(badge.style.fg, Some(theme.muted), "the badge is muted");
+        assert_eq!(line(&win(2, Some(Shape::Mixed), true)).0, "└─▸ 1:zsh ⊞2 Z");
+        assert_eq!(line(&win(1, None, false)).0, "└── 1:zsh", "one pane: no badge, no gap");
+        // A template without the token is left alone.
+        let mine = Sidebar {
+            window_row: "{state} {window}".into(),
+            ..Sidebar::default()
+        };
+        let (spans, _) = tree_line(&win(3, Some(Shape::Side), false), "└─", &mine, &theme, Indicators::Dots);
+        assert_eq!(
+            spans.iter().map(|s| s.content.to_string()).collect::<String>(),
+            "└─▸ 1:zsh"
+        );
+        let count = Sidebar {
+            window_row: "{window} ({pane_count})".into(),
+            ..Sidebar::default()
+        };
+        let (spans, _) = tree_line(&win(3, Some(Shape::Side), false), "", &count, &theme, Indicators::Dots);
+        assert_eq!(
+            spans.iter().map(|s| s.content.to_string()).collect::<String>(),
+            "▸ 1:zsh (3)"
+        );
+    }
+
     fn ws(id: &str, name: &str, open: bool, current: bool) -> Row {
         Row {
             target: Some(Target::Workspace(id.into())),
@@ -565,6 +679,72 @@ mod tests {
             workspace: name.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_repository_heading_and_its_workspaces() {
+        let theme = builtin("catppuccin-mocha").unwrap();
+        let heading = Row {
+            target: Some(Target::Repo("/src/corgi".into())),
+            foldable: true,
+            open: true,
+            workspace: "corgi".into(),
+            state: Some(Agent::Blocked),
+            waiting: 2,
+            ..Default::default()
+        };
+        let mut main = ws("s1", "main", false, false);
+        main.depth = 1;
+        main.home = true;
+        main.branch = Some("main".into());
+        let mut two = main.clone();
+        two.target = Some(Target::Workspace("s4".into()));
+        two.workspace = "main #2".into();
+        let mut task = ws("s3", "fix-login-redirect", false, false);
+        task.depth = 1;
+        task.worktree = true;
+        task.branch = Some("worktree/brave-river-1a2b".into());
+        task.state = Some(Agent::Blocked);
+        let mut plain = ws("s5", "brave-river", false, false);
+        plain.depth = 1;
+        plain.worktree = true;
+        plain.branch = Some("worktree/brave-river-1a2b".into());
+        let tree = [heading, main, two, task, plain];
+        let cfg = Sidebar {
+            agents: AgentsPlace::Below,
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 60, 7);
+        let mut buf = Buffer::empty(area);
+        View {
+            tree: &tree,
+            agents: &[],
+            config: &cfg,
+            theme: &theme,
+            indicators: Indicators::Dots,
+            collapsed: false,
+            boxed: false,
+            cursor: None,
+            agent_cursor: None,
+            focused: false,
+        }
+        .render(area, &mut buf);
+        let rows: Vec<String> = (1..6)
+            .map(|y| text(&buf, y).trim_end_matches('│').trim_end().to_string())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                " ▾ corgi ● 2",
+                " ├─▸ main ⌂",
+                " ├─▸ main #2 ⌂",
+                " ├─▸ ● fix-login-redirect worktree/brave-river-1a2b",
+                " └─▸ brave-river",
+            ],
+            "a branch it already goes by isn't said twice"
+        );
+        assert_eq!(buf[(10, 2)].symbol(), "⌂");
+        assert_eq!(buf[(10, 2)].fg, theme.muted, "the home mark is muted");
     }
 
     #[test]

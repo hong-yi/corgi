@@ -38,6 +38,8 @@ pub struct Toast {
     pub place: String,
     pub body: String,
     pub until: Instant,
+    /// A workspace whose worktree branch it offers to rename: clicking asks.
+    pub offer: Option<String>,
 }
 
 #[derive(Default)]
@@ -68,6 +70,11 @@ impl Toasts {
         let n = self.list.len();
         self.list.retain(|t| t.until > now);
         n != self.list.len()
+    }
+
+    /// The offer about workspace `ws` has been taken up or turned down.
+    pub fn dismiss_offer(&mut self, ws: &str) {
+        self.list.retain(|t| t.offer.as_deref() != Some(ws));
     }
 
     /// You're looking at `pane` now: its notices have been seen.
@@ -125,13 +132,7 @@ impl Toasts {
     }
 
     /// Draw them over `area`; returns where each landed, for clicks.
-    pub fn render(
-        &self,
-        area: Rect,
-        at: ToastPosition,
-        buf: &mut Buffer,
-        theme: &Theme,
-    ) -> Vec<(Rect, Option<String>)> {
+    pub fn render(&self, area: Rect, at: ToastPosition, buf: &mut Buffer, theme: &Theme) -> Vec<(Rect, Toast)> {
         let mut hits = Vec::new();
         for (r, t) in self.layout(area, at) {
             let color = match t.kind {
@@ -172,7 +173,7 @@ impl Toasts {
             }
             let text = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), inner.height);
             Paragraph::new(lines).render(text, buf);
-            hits.push((r, t.pane.clone()));
+            hits.push((r, t.clone()));
         }
         hits
     }
@@ -221,6 +222,7 @@ mod tests {
             place: "s:w".into(),
             body: body.into(),
             until: Instant::now(),
+            offer: None,
         }
     }
 
@@ -340,7 +342,7 @@ mod tests {
         let theme = crate::theme::builtin("terminal").unwrap();
         let hits = ts.render(area, ToastPosition::TopRight, &mut buf, &theme);
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].1.as_deref(), Some("t1"));
+        assert_eq!(hits[0].1.pane.as_deref(), Some("t1"));
         let r = hits[0].0;
         let row = |y: u16| {
             (r.x..r.right())

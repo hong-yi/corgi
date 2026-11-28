@@ -120,12 +120,14 @@ padding = 1
 # Starting width. Drag its edge, or C-b ← into it and C-b C-←/→ (M-←/→ by 5),
 # to change it; that width is then remembered for this client.
 width = 26
-# The tree: workspaces › windows › panes. Click ▾/▸ (or use C-b w) to fold.
-# Row templates. Tokens: {state} {workspace} {branch} {machine} {window} {pane}
-# {agent} {title} {label:KEY}. A window row's {window} is "index:name"; a pane
-# row's {agent} is the agent's name, or the program running.
-workspace_row = "{state} {workspace} {branch}"
-window_row = "{state} {window}"
+# The tree: repositories › workspaces › windows › panes. Click ▾/▸ (or use C-b w) to fold.
+# Row templates. Tokens: {state} {workspace} {home} {branch} {machine} {window} {pane}
+# {agent} {title} {label:KEY} {panes} {pane_count}. A window row's {window} is
+# "index:name"; its {panes} is a split window's shape and pane count (◫ side by
+# side, ⊟ stacked, ⊞ both: "◫3", with " Z" while zoomed), nothing for one pane.
+# A pane row's {agent} is the agent's name, or the program running.
+workspace_row = "{state} {workspace} {home} {branch}"
+window_row = "{state} {window} {panes}"
 pane_row = "{state} {agent}"
 agent_row = "{state} {agent} {workspace}:{window}"
 # "grouped" (workspace order) or "priority" (blocked, done, working, idle).
@@ -190,6 +192,9 @@ images = "remote"
 # Where the New Workspace dialog's git worktrees go:
 # <directory>/<repository>/<branch>. ~ is home on the workspace's machine.
 directory = "~/.corgi/worktrees"
+# Once a worktree's agent says what it's doing (its terminal title), offer once to
+# rename its generated branch after it: worktree/brave-river-1a2b → wt/fix-login-redirect.
+offer_branch_rename = true
 
 [notifications]
 # Notices about panes you aren't looking at.

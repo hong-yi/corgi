@@ -73,21 +73,35 @@ Removing a worktree doesn't delete its branch.
 
 ## How worktree workspaces group
 
-In the sidebar and the tree chooser (`C-b w`), a workspace in a worktree is listed right under the workspace of its repository's main checkout, marked `↳`:
+In the sidebar and the tree chooser (`C-b w`), every workspace of a repository is listed under one heading: those in its own checkout (marked `⌂`) and those in its worktrees, as equals.
 
 ```
-● app main
-  ↳ ● feat-login feat/Login
-  ↳ ○ worktree-brave-river-1a2b worktree/brave-river-1a2b
-● notes
+▾ app ● 1
+├─▸ ● main ⌂
+├─▸ ○ main #2 ⌂
+├─▸ ● fix-login-redirect feat/login
+└─▸ ○ brave-river
+▾ notes
+└─▸ ○ notes
 ```
 
-For this to happen:
+- A heading folds like any row. It shows how many of its agents wait for you; folded, the state rolled up from everything under it. `Enter` on it goes to its workspace you're in, else its first. Its menu (`m`) makes another workspace there or a worktree of it.
+- Workspaces on different machines are never grouped together, even at the same path.
+- A folder outside git gets a heading of its own too.
+- A window that goes into another repository (it's opened there, or its first pane `cd`s there) moves out into a workspace of its own, under that repository's heading; the status line says so. The workspace's first window stays: the workspace goes by its folder. A window that leaves for a folder outside git stays where it is.
 
-- the parent workspace's folder must be the repository's main checkout itself (not a subfolder of it)
-- both workspaces must be on the same machine
+Under the heading, a workspace goes by its short name: in the repository's own checkout, its branch (`main`; a second one at the same place is `main #2`); in a worktree, what its agent is doing, else its branch, as [How a workspace is named](workspaces-and-windows.md#how-a-workspace-is-named) explains. Its whole name (`app-fix-login-redirect`) is in the status line, menus and window title, and a filter matches it. corgi reads the git facts every 10 seconds, and at once when a workspace's folder changes. For workspaces on another machine, it reads them there, while that machine's line is up.
 
-A workspace without a name of its own is named after the git checkout its first pane is in, and shows that checkout's branch. A worktree's name starts with its repository's: `app/feat-login`. Under its repository's row in the tree, it leaves that part out, as above; a filter still matches the whole name. corgi reads these git facts every 10 seconds, and at once when a workspace's folder changes. For workspaces on another machine, it reads them there, while that machine's line is up.
+When the chooser is 70 columns wide or more, each workspace's row has columns: its branch, `wt` for a worktree, its agent and state, and how long since its agents last changed state (`now`, `2m`, `1h`; blank until corgi has seen a change). A heading shows its folder.
+
+## Renaming the branch
+
+The New Workspace dialog makes a worktree's branch with random words, `worktree/brave-river-1a2b`. Once its agent says what it's doing (its title has held still for 5 seconds), corgi offers once, in a toast, to rename the branch after it: `wt/fix-login-redirect`. Click the toast to see the name and change it if you like, then rename. The workspace's menu has **rename branch to match its task…** while there's something to rename, and `rename-branch` (see [commands](commands.md#rename-branch)) does it any time.
+
+- It runs `git branch -m` where the worktree is, on its machine. The status line says `renamed the branch to …`, or why not.
+- It's refused for a branch that has been pushed (one with an upstream), or when the new name is taken.
+- The worktree's folder stays where it is: moving it would pull the folder out from under the programs in its panes.
+- The offer comes once per workspace while corgi runs. `[worktrees] offer_branch_rename = false` turns it off.
 
 ## Related
 

@@ -5,6 +5,21 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Sidebar: workspaces are listed under a heading for their repository, its own checkout (marked `⌂`) and its worktrees side by side, or for their folder outside git. A heading folds, shows how many of its agents wait for you (`● 2`), goes to its workspace on `Enter`, and has a menu (`m`) to make another workspace or a worktree there.
+- Sidebar: a split window's row shows its shape and pane count (`◫3` side by side, `⊟2` stacked, `⊞4` both, ` Z` while zoomed). New row tokens `{home}`, `{panes}` and `{pane_count}`; the default `workspace_row` and `window_row` use the first two.
+- `rename-branch`: rename a worktree's git branch. Once a worktree's agent says what it's doing, a toast offers once to rename its generated branch after it (`worktree/brave-river-1a2b` → `wt/fix-login-redirect`); `[worktrees] offer_branch_rename = false` turns that off. A pushed branch is never renamed.
+- The tree chooser (`C-b w`), 70 columns wide or more, shows each workspace's branch, whether it's a worktree, its agent and state, and how long since that changed.
+
+### Changed
+
+- A worktree workspace is named after what its agent is doing (`corgi-fix-login-redirect`), else its branch, instead of `corgi/<folder>`. Under its repository's heading it shows without the repository's part.
+- A window that goes into another git repository than its workspace's moves out into a workspace of its own there. Leaving for a folder outside git doesn't move it.
+- In the sidebar and the tree chooser, `←` on a closed or leaf row folds the row it's under and goes to it.
+- A shell's title shows without its `user@machine:` part (`me@mac: ~/src/corgi` → `~/src/corgi`) in the tab bar and the tree.
+- Splitting a pane opens its window's row in the tree, so the new pane shows.
+
 ## [0.1.3] - 2026-11-20
 
 ### Changed

@@ -133,8 +133,8 @@ The badge at the start of the tab bar: what your keys do now. Any text; `""` hid
 | `header` | `"row"`, `"border"` | `"row"` | With `box`: each part's name ("Workspaces", "Agents") on a row of its own with a line under it, or in the box's top border. |
 | `padding` | integer, 0-10 | `1` | Empty columns between the sidebar and the panes. |
 | `width` | integer, 10-80 | `26` | Starting width. Dragging its edge or resizing it with keys overrides this for your client. |
-| `workspace_row` | template | `"{state} {workspace} {branch}"` | A workspace's row. |
-| `window_row` | template | `"{state} {window}"` | A window's row. |
+| `workspace_row` | template | `"{state} {workspace} {home} {branch}"` | A workspace's row. |
+| `window_row` | template | `"{state} {window} {panes}"` | A window's row. |
 | `pane_row` | template | `"{state} {agent}"` | A pane's row. |
 | `agent_row` | template | `"{state} {agent} {workspace}:{window}"` | A row in the agents list. |
 | `agent_sort` | `"grouped"`, `"priority"` | `"grouped"` | Agents in workspace order, or most urgent first (waiting, done, working, idle). |
@@ -180,6 +180,7 @@ See [notifications](notifications.md).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `directory` | string | `"~/.corgi/worktrees"` | Where New Workspace's git worktrees go: `<directory>/<repository>/<branch>`. `~` is home on the workspace's machine. |
+| `offer_branch_rename` | bool | `true` | Once a worktree's agent says what it's doing, offer once (a toast) to rename its generated branch after it. See [worktrees](worktrees.md#renaming-the-branch). |
 
 ## `[paste]`
 

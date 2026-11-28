@@ -66,6 +66,20 @@ pub fn agent_summary(t: &Terminal, vt_title: Option<&str>) -> Option<String> {
     Some(said.unwrap_or_else(|| status::agent_name(t)))
 }
 
+/// A shell's title without the `user@machine:` its prompt puts first (`me@mac: ~/src/corgi`
+/// → `~/src/corgi`), so the folder shows in a narrow tab or row. Anything else as it is.
+pub fn without_user_host(title: &str) -> &str {
+    let Some((who, rest)) = title.split_once(':') else {
+        return title;
+    };
+    let rest = rest.trim_start();
+    let whoami = who
+        .split_once('@')
+        .is_some_and(|(u, h)| !u.is_empty() && !h.is_empty() && !h.contains('@'))
+        && !who.contains(|c: char| c.is_whitespace() || c == '/');
+    if whoami && !rest.is_empty() { rest } else { title }
+}
+
 /// Without the spinner or mark agents put before their title (`✳ Fix login`, `⠂ Fix login`).
 fn clean(s: &str) -> String {
     s.trim_start_matches(|c: char| !c.is_alphanumeric() && !"~/.([{\"'`".contains(c))
@@ -337,6 +351,19 @@ fn truncate(s: &str, w: u16) -> String {
 mod tests {
     use super::*;
     use hc_proto::{Foreground, Status};
+
+    #[test]
+    fn a_shell_title_drops_its_user_and_machine() {
+        assert_eq!(without_user_host("me@mac: ~/src/corgi"), "~/src/corgi");
+        assert_eq!(without_user_host("me@mac.local:~"), "~");
+        assert_eq!(without_user_host("root@vps-1: /var/log"), "/var/log");
+        // Anything else stays.
+        assert_eq!(without_user_host("vim notes.md"), "vim notes.md");
+        assert_eq!(without_user_host("✳ Fix login: redirect"), "✳ Fix login: redirect");
+        assert_eq!(without_user_host("ssh me@mac: hi"), "ssh me@mac: hi");
+        assert_eq!(without_user_host("me@mac:"), "me@mac:");
+        assert_eq!(without_user_host("@mac: x"), "@mac: x");
+    }
 
     fn shell(cwd: &str) -> Terminal {
         Terminal {

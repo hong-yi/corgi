@@ -38,6 +38,27 @@ pub enum Node {
     },
 }
 
+/// How a window's panes are arranged, for the sidebar's `{panes}` badge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Every split side by side.
+    Side,
+    /// Every split stacked.
+    Stacked,
+    /// Both.
+    Mixed,
+}
+
+impl Shape {
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Shape::Side => "◫",
+            Shape::Stacked => "⊟",
+            Shape::Mixed => "⊞",
+        }
+    }
+}
+
 /// tmux's preset layouts, in `next-layout` order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -101,6 +122,28 @@ impl Node {
         }
         walk(self, &mut out);
         out
+    }
+
+    /// How its panes are arranged; none for a single pane.
+    pub fn shape(&self) -> Option<Shape> {
+        fn walk(n: &Node, side: &mut bool, stacked: &mut bool) {
+            if let Node::Split { dir, a, b, .. } = n {
+                match dir {
+                    Dir::Horizontal => *side = true,
+                    Dir::Vertical => *stacked = true,
+                }
+                walk(a, side, stacked);
+                walk(b, side, stacked);
+            }
+        }
+        let (mut side, mut stacked) = (false, false);
+        walk(self, &mut side, &mut stacked);
+        match (side, stacked) {
+            (false, false) => None,
+            (true, false) => Some(Shape::Side),
+            (false, true) => Some(Shape::Stacked),
+            (true, true) => Some(Shape::Mixed),
+        }
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -538,5 +581,28 @@ mod tests {
             r#"{"split":{"dir":"vertical","ratio":0.5,"a":{"pane":"t1"},"b":{"pane":"vps/t2"}}}"#
         );
         assert_eq!(serde_json::from_str::<Node>(&j).unwrap(), n);
+    }
+
+    #[test]
+    fn shape_follows_the_split_directions() {
+        let mut n = Node::pane("t1");
+        assert_eq!(n.shape(), None);
+        n.split("t1", "t2".into(), Dir::Horizontal, 50);
+        assert_eq!(n.shape(), Some(Shape::Side));
+        n.split("t2", "t3".into(), Dir::Horizontal, 50);
+        assert_eq!(n.shape(), Some(Shape::Side));
+        n.split("t3", "t4".into(), Dir::Vertical, 50);
+        assert_eq!(n.shape(), Some(Shape::Mixed));
+        let mut s = Node::pane("t1");
+        s.split("t1", "t2".into(), Dir::Vertical, 50);
+        assert_eq!(s.shape(), Some(Shape::Stacked));
+    }
+
+    #[test]
+    fn shape_glyphs_are_one_column() {
+        use unicode_width::UnicodeWidthStr;
+        for s in [Shape::Side, Shape::Stacked, Shape::Mixed] {
+            assert_eq!(s.glyph().width(), 1, "{s:?}");
+        }
     }
 }

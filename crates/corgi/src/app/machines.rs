@@ -96,6 +96,7 @@ impl App {
             place: String::new(),
             body,
             until: Instant::now(),
+            offer: None,
         };
         self.toasts.push(t, Instant::now(), self.config.notifications.duration);
     }

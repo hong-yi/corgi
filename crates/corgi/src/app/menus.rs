@@ -47,14 +47,38 @@ fn window_section() -> Section {
     )
 }
 
-fn workspace_section() -> Section {
-    section(
+/// With `branch`: a worktree whose generated branch could be named after its agent's task.
+fn workspace_section(branch: bool) -> Section {
+    let mut s = section(
         "Workspace",
         &[
             ('N', "new workspace…", "dialog new-workspace"),
             ('W', "new worktree workspace…", "dialog new-worktree"),
             ('$', "rename workspace…", "rename-workspace"),
             ('X', "close workspace", "kill-workspace"),
+        ],
+    );
+    if branch {
+        s.entries.insert(
+            3,
+            Entry {
+                key: 'B',
+                label: "rename branch to match its task…".into(),
+                command: "rename-branch".into(),
+            },
+        );
+    }
+    s
+}
+
+/// A repository heading's: more workspaces there (the menu goes to one of its workspaces first,
+/// and these start from its folder).
+fn repo_section() -> Section {
+    section(
+        "Repository",
+        &[
+            ('N', "new workspace here…", "dialog new-workspace"),
+            ('W', "new worktree workspace…", "dialog new-worktree"),
         ],
     )
 }
@@ -103,11 +127,12 @@ impl App {
         };
         let Some(t) = target.clone().or_else(here) else {
             // Nothing open: only making things makes sense.
-            let menu = Menu::new("corgi", vec![workspace_section()]);
+            let menu = Menu::new("corgi", vec![workspace_section(false)]);
             self.mode = Mode::Menu(menu, None);
             return;
         };
         let ws_label = |ws: &str| self.doc.workspace(ws).map(|s| self.ws_label(s)).unwrap_or_default();
+        let branch = |ws: &str| self.doc.workspace(ws).is_some_and(|s| self.has_branch_offer(s));
         let win_label = |ws: &str, win: &str| {
             let s = self.doc.workspace(ws);
             let i = s.and_then(|s| s.windows.iter().position(|w| w.id == win)).unwrap_or(0);
@@ -120,16 +145,18 @@ impl App {
         let (title, sections) = match &t {
             Target::Pane { ws, win, pane } => (
                 format!("{} · {} · {}", self.pane_name(pane), win_label(ws, win), ws_label(ws)),
-                vec![pane_section(), window_section(), workspace_section()],
+                vec![pane_section(), window_section(), workspace_section(branch(ws))],
             ),
             Target::Window { ws, win } => (
                 format!("{} · {}", win_label(ws, win), ws_label(ws)),
-                vec![window_section(), workspace_section()],
+                vec![window_section(), workspace_section(branch(ws))],
             ),
-            Target::Workspace(ws) => (ws_label(ws), vec![workspace_section()]),
-            Target::Machine(m) if m.is_empty() => {
-                (self.hostname.clone(), vec![workspace_section(), machines_section()])
-            }
+            Target::Repo(key) => (crate::tree::last_part(key), vec![repo_section()]),
+            Target::Workspace(ws) => (ws_label(ws), vec![workspace_section(branch(ws))]),
+            Target::Machine(m) if m.is_empty() => (
+                self.hostname.clone(),
+                vec![workspace_section(false), machines_section()],
+            ),
             Target::Machine(m) => (m.clone(), vec![machine_section(m), machines_section()]),
         };
         self.mode = Mode::Menu(Menu::new(&title, sections), target);

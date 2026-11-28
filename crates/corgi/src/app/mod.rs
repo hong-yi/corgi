@@ -54,7 +54,7 @@ struct Hits {
     tabs: Vec<(Rect, TabHit)>,
     sidebar: Vec<(Rect, crate::sidebar::Hit)>,
     /// Toasts, and the pane each is about.
-    toasts: Vec<(Rect, Option<String>)>,
+    toasts: Vec<(Rect, crate::toast::Toast)>,
 }
 
 /// What a new terminal is for, decided before it exists.
@@ -264,6 +264,12 @@ struct App {
     repos: HashMap<String, String>,
     /// Folder (its `git_key`) → the git checkout it's in (its top-level folder).
     toplevels: HashMap<String, String>,
+    /// Workspace → its agent's task, from the terminal title, kept steady (names a worktree).
+    tasks: HashMap<String, crate::worktree::Steady>,
+    /// Terminal → when its agent's state last changed, as seen here (the chooser's age column).
+    activity: HashMap<String, Instant>,
+    /// Workspaces whose branch renaming has been offered (once each, while corgi runs).
+    offered: std::collections::HashSet<String>,
     /// A git scan is running (since when); another was asked for meanwhile (it runs when this
     /// one's done).
     scanning: Option<Instant>,
@@ -383,6 +389,9 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         branches: HashMap::new(),
         repos: HashMap::new(),
         toplevels: HashMap::new(),
+        tasks: HashMap::new(),
+        activity: HashMap::new(),
+        offered: Default::default(),
         scanning: None,
         rescan: false,
         hits: Hits::default(),
@@ -456,6 +465,11 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         if let Some(d) = app.toasts.deadline() {
             wait = wait.min(d.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
         }
+        // A worktree's name follows its agent's task once the title has held still.
+        let ripens = app.tasks.values().filter_map(|t| t.ripens(now)).min();
+        if let Some(d) = ripens {
+            wait = wait.min(d.saturating_duration_since(now) + Duration::from_millis(5));
+        }
         // A working agent's circle spins.
         let spinning = app.spinning();
         if spinning {
@@ -496,6 +510,7 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
                 dirty |= hints_at.is_some_and(|d| now >= d)
                     || repeat_until.is_some_and(|d| now >= d)
                     || matches!(app.mode, Mode::Machines(_))
+                    || ripens.is_some_and(|d| now >= d)
                     || app.panes.values().any(|p| p.vt.hold_deadline().is_some_and(|d| d <= now));
             }
         }
@@ -506,6 +521,10 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         }
         // Whatever woke us: events come often enough that waiting for a quiet moment would
         // put the slow things (git branches) off indefinitely. Missed ticks aren't made up.
+        // A task name that's just become steady: offer its branch a matching name.
+        if ripens.is_some_and(|d| Instant::now() >= d) {
+            app.offer_renames();
+        }
         if last_tick.elapsed() >= TICK {
             app.tick();
             last_tick = Instant::now();
@@ -696,6 +715,7 @@ impl App {
                 self.branches = b;
                 self.repos = r;
                 self.toplevels = t;
+                self.split_off_windows();
                 self.scan_done();
             }
             Msg::Lists(l) => self.lists_arrived(l),
@@ -748,6 +768,17 @@ impl App {
                 if let Some(t) = self.terminals.get(&addr).cloned() {
                     self.agent_changed(before.as_ref(), &t);
                 }
+                // Only a change counts: on first sight, when it changed isn't known.
+                let state = |t: &Terminal| t.status.as_ref().map(|s| s.state.clone());
+                if let Some(b) = &before
+                    && self.terminals.get(&addr).map(state) != Some(state(b))
+                {
+                    self.activity.insert(addr.clone(), Instant::now());
+                }
+                if let Some((si, _)) = self.doc.locate(&addr) {
+                    let ws = self.doc.workspaces[si].id.clone();
+                    self.note_task(&ws);
+                }
                 // A workspace's folder moved (its first pane's): its branch and checkout (the
                 // workspace's name) now. Other panes' folders don't matter to them.
                 let cwd = |t: &Terminal| t.foreground.as_ref().map(|f| f.cwd.clone());
@@ -765,6 +796,7 @@ impl App {
             }
             Applied::Removed(addr) => {
                 self.terminals.remove(&addr);
+                self.activity.remove(&addr);
                 if self.doc.remove_pane(&addr) {
                     self.dirty = true;
                     self.sync();
@@ -1113,6 +1145,9 @@ impl App {
                 if !self.doc.add_window(&ws, w.clone()) {
                     self.doc.add_workspace(ws, String::new(), None, w);
                 }
+                // Started in another repository: it moves out to a workspace there now, not at
+                // the next tick (`split_off_windows`).
+                self.tick();
             }
             Purpose::Split {
                 ws,
@@ -1121,7 +1156,11 @@ impl App {
                 dir,
                 pct,
             } => {
-                if !self.doc.split(&ws, &win, &target, addr.clone(), dir, pct) {
+                if self.doc.split(&ws, &win, &target, addr.clone(), dir, pct) {
+                    // The new pane shows in this client's tree as it appears on screen.
+                    self.fold.set(&crate::tree::Target::Window { ws, win }, true);
+                    self.save_view();
+                } else {
                     // Its window went away meanwhile: give it one of its own.
                     let w = self.doc.alloc('w');
                     self.label(&addr, &ws, &w);
@@ -1146,26 +1185,90 @@ impl App {
     pub(super) fn live_folder(&self, s: &crate::model::Workspace) -> String {
         s.windows
             .first()
-            .and_then(|w| crate::tree::made_order(w.root.panes()).first().map(|p| p.to_string()))
-            .and_then(|p| self.terminals.get(&p))
-            .map(|t| {
-                t.foreground
-                    .as_ref()
-                    .map(|f| f.cwd.clone())
-                    .filter(|c| !c.is_empty())
-                    .unwrap_or_else(|| t.cwd.clone())
-            })
-            .filter(|c| !c.is_empty())
+            .and_then(|w| self.window_folder(w))
             .unwrap_or_else(|| s.folder.clone())
+    }
+
+    /// The folder a window is in now: its first-made pane's, as herdr has it.
+    pub(super) fn window_folder(&self, w: &Window) -> Option<String> {
+        let p = crate::tree::made_order(w.root.panes()).first().map(|p| p.to_string())?;
+        let t = self.terminals.get(&p)?;
+        Some(
+            t.foreground
+                .as_ref()
+                .map(|f| f.cwd.clone())
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| t.cwd.clone()),
+        )
+        .filter(|c| !c.is_empty())
+    }
+
+    /// A window that has gone into another git repository than its workspace's moves out into
+    /// a workspace of its own there, so it's listed under that repository's heading. The first
+    /// window is what the workspace's folder goes by, so it stays. A window that has left for a
+    /// folder outside git stays too: only a different repository moves it.
+    fn split_off_windows(&mut self) {
+        let mut moves: Vec<(String, String, String)> = Vec::new();
+        for s in &self.doc.workspaces {
+            let home = self.ws_root(s);
+            for w in s.windows.iter().skip(1) {
+                let Some(f) = self.window_folder(w) else { continue };
+                let Some(repo) = self.repos.get(&git_key(s.machine.as_deref(), &f)) else {
+                    continue;
+                };
+                if *repo != home {
+                    moves.push((s.id.clone(), w.id.clone(), f));
+                }
+            }
+        }
+        if moves.is_empty() {
+            return;
+        }
+        let shown = self.active();
+        for (ws, win, folder) in moves {
+            let Some(s) = self.doc.workspace_mut(&ws) else { continue };
+            let Some(i) = s.windows.iter().position(|w| w.id == win) else {
+                continue;
+            };
+            let w = s.windows.remove(i);
+            if s.last.as_deref() == Some(win.as_str()) {
+                s.last = None;
+            }
+            if s.active == win {
+                s.active = s.last.take().unwrap_or_else(|| s.windows[0].id.clone());
+            }
+            let machine = s.machine.clone();
+            let new = self.doc.alloc('s');
+            for p in w.root.panes() {
+                self.label(p, &new, &win);
+            }
+            self.doc.add_workspace(new.clone(), folder, machine, w);
+            // You were looking at it: go with it.
+            if shown.as_ref().is_some_and(|(a, b)| *a == ws && *b == win) {
+                self.view = new.clone();
+                self.save_view();
+            }
+            if let Some(s) = self.doc.workspace(&new) {
+                let name = self.ws_label(s);
+                self.notify(format!("a window went into {name}: it's a workspace of its own now"));
+            }
+        }
+        self.dirty = true;
+        self.sync();
     }
 
     /// A workspace's name: yours, if you gave it one; else the git checkout it's in now, else the
     /// folder (`~/src/corgi/crates` → `corgi`). A linked worktree is named after its repository
-    /// too: `corgi/feat-login`.
+    /// and its agent's task: `corgi-fix-login-redirect`.
     pub(super) fn ws_label(&self, s: &crate::model::Workspace) -> String {
-        if let Some(n) = &s.name {
-            return n.clone();
-        }
+        self.ws_names(s).full
+    }
+
+    /// A workspace's names, whole and as listed under its repository (see `ws_label`). Under the
+    /// heading, a workspace in the repository's own checkout goes by its branch (`main`), and a
+    /// worktree leaves out the repository (`fix-login-redirect`). For a worktree, the task
+    /// comes first, then its branch (a generated one trimmed: `brave-river`), then its folder.
+    pub(super) fn ws_names(&self, s: &crate::model::Workspace) -> crate::tree::Label {
         let folder = self.live_folder(s);
         let key = git_key(s.machine.as_deref(), &folder);
         let top = self.toplevels.get(&key).map(String::as_str);
@@ -1174,7 +1277,79 @@ impl App {
         let linked = top
             .zip(main)
             .is_some_and(|(t, m)| git_key(s.machine.as_deref(), t) != m);
-        auto_name(top.unwrap_or(&folder), linked.then_some(main).flatten()).unwrap_or_else(|| s.label())
+        if let Some(n) = &s.name {
+            return crate::tree::Label {
+                full: n.clone(),
+                short: n.clone(),
+                linked,
+            };
+        }
+        let checkout = crate::tree::last_part(top.unwrap_or(&folder));
+        let checkout = if checkout.is_empty() { s.label() } else { checkout };
+        let branch = self.branches.get(&key);
+        if !linked {
+            let short = branch
+                .filter(|_| top.is_some())
+                .cloned()
+                .unwrap_or_else(|| checkout.clone());
+            return crate::tree::Label {
+                full: checkout,
+                short,
+                linked,
+            };
+        }
+        let short = self
+            .tasks
+            .get(&s.id)
+            .and_then(|t| t.name(Instant::now()))
+            .map(str::to_string)
+            .or_else(|| branch.map(|b| crate::worktree::branch_name(b)))
+            .unwrap_or(checkout);
+        let repo = main.map(crate::tree::last_part).unwrap_or_default();
+        crate::tree::Label {
+            full: if repo.is_empty() {
+                short.clone()
+            } else {
+                format!("{repo}-{short}")
+            },
+            short,
+            linked,
+        }
+    }
+
+    /// When any of a workspace's agents last changed state, if that's been seen.
+    pub(super) fn last_activity(&self, ws: &str) -> Option<Instant> {
+        let s = self.doc.workspace(ws)?;
+        s.windows
+            .iter()
+            .flat_map(|w| w.root.panes())
+            .filter_map(|p| self.activity.get(p))
+            .max()
+            .copied()
+    }
+
+    /// What a workspace's agent says it's doing, as a name: the first pane with an agent (in the
+    /// tree's order), its status title, else its terminal title. A title that's only the
+    /// agent's own name (`Claude Code`) says nothing.
+    fn note_task(&mut self, ws: &str) {
+        let Some(s) = self.doc.workspace(ws) else { return };
+        let name = s
+            .windows
+            .iter()
+            .flat_map(|w| crate::tree::made_order(w.root.panes()))
+            .filter_map(|p| self.terminals.get(p))
+            .find(|t| crate::status::agent(t).is_some())
+            .and_then(|t| {
+                let title = t
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.title.clone())
+                    .or_else(|| t.title.clone())?;
+                let name = crate::worktree::task_name(&title)?;
+                let own = [crate::status::agent_name(t), "claude code".into()];
+                (!own.iter().any(|o| crate::worktree::slug(o) == name)).then_some(name)
+            });
+        self.tasks.entry(ws.to_string()).or_default().see(name, Instant::now());
     }
 
     /// The folder new terminals in the focused pane's place should start in.
@@ -1436,7 +1611,7 @@ impl App {
 }
 
 /// Between a machine's name and a folder in the keys git facts go by.
-const KEY_SEP: char = '\u{1f}';
+pub(crate) const KEY_SEP: char = '\u{1f}';
 
 /// What a folder's git facts (branch, checkout, repository) are kept under: the folder on this
 /// machine; on another, its name and the folder, so the same path on two machines doesn't mix.
@@ -1447,47 +1622,9 @@ fn git_key(machine: Option<&str>, folder: &str) -> String {
     }
 }
 
-/// The automatic name for a checkout (or plain folder): its last part, after its repository's
-/// (`main`, a path or a machine-keyed one) when it is a linked worktree of it.
-fn auto_name(checkout: &str, main: Option<&str>) -> Option<String> {
-    let last = |p: &str| {
-        let p = p.rsplit(KEY_SEP).next().unwrap_or(p).trim_end_matches('/');
-        std::path::Path::new(p)
-            .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-    };
-    let name = last(checkout)?;
-    Some(match main.and_then(last) {
-        Some(repo) => format!("{repo}/{name}"),
-        None => name,
-    })
-}
-
 /// This machine's name (up to the first dot), for its group in the tree.
 fn hostname() -> String {
     let name = crate::usage_sources::hostname();
     let short = name.split('.').next().unwrap_or("").trim().to_string();
     if short.is_empty() { "this machine".into() } else { short }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_checkout_or_folder_is_named_after_its_last_part() {
-        assert_eq!(auto_name("/src/corgi", None).as_deref(), Some("corgi"));
-        assert_eq!(auto_name("/src/corgi/", None).as_deref(), Some("corgi"));
-        assert_eq!(auto_name("/", None), None);
-    }
-
-    #[test]
-    fn a_linked_worktree_is_named_after_its_repository_too() {
-        let n = auto_name("/home/me/.corgi/worktrees/corgi/feat-login", Some("/src/corgi"));
-        assert_eq!(n.as_deref(), Some("corgi/feat-login"));
-        // On another machine, `repos` holds the repository keyed by the machine's name.
-        let main = git_key(Some("box"), "/src/corgi");
-        let n = auto_name("/trees/corgi/feat-login", Some(&main));
-        assert_eq!(n.as_deref(), Some("corgi/feat-login"));
-    }
 }

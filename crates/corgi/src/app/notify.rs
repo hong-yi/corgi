@@ -108,6 +108,7 @@ impl App {
                 place: self.whereabouts(pane),
                 body: body.clone(),
                 until: Instant::now(),
+                offer: None,
             };
             let life = cfg.duration;
             self.toasts.push(toast, Instant::now(), life);
@@ -126,12 +127,18 @@ impl App {
         }
     }
 
-    /// Take a toast's click: go to its pane. True if there was a toast there.
+    /// Take a toast's click: go to its pane, or ask about what it offers. True if there was a
+    /// toast there.
     pub(super) fn click_toast(&mut self, at: ratatui::layout::Position) -> bool {
-        let Some((_, pane)) = self.hits.toasts.iter().find(|(r, _)| r.contains(at)).cloned() else {
+        let Some((_, toast)) = self.hits.toasts.iter().find(|(r, _)| r.contains(at)).cloned() else {
             return false;
         };
-        match pane {
+        if let Some(ws) = &toast.offer {
+            self.toasts.dismiss_offer(ws);
+            self.ask_rename_branch(ws, None);
+            return true;
+        }
+        match toast.pane {
             Some(p) if self.doc.locate(&p).is_some() => {
                 self.toasts.dismiss_pane(&p);
                 self.show_terminal(&p);
