@@ -123,7 +123,8 @@ width = 26
 # The tree: repositories › workspaces › windows › panes. Click ▾/▸ (or use C-b w) to fold.
 # Row templates. Tokens: {state} {workspace} {home} {branch} {machine} {window} {pane}
 # {agent} {summary} {title} {label:KEY} {panes} {pane_count}. A window row's {window} is
-# "index:name"; its {panes} is a split window's shape and pane count (◫ side by
+# "index:name" (just "index" for an unnamed split window: its panes have rows of
+# their own); its {panes} is a split window's shape and pane count (◫ side by
 # side, ⊟ stacked, ⊞ both: "◫3", with " Z" while zoomed), nothing for one pane.
 # A pane row's {agent} is the agent's name, or the program running; its
 # {summary} is what the pane's tab says: the name you gave it, what its agent

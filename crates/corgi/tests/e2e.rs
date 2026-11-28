@@ -587,12 +587,12 @@ fn sidebar_toggle_and_config_reload() {
     std::thread::sleep(Duration::from_millis(200));
 
     // The tree: a second window shows under the workspace; splitting one makes it foldable,
-    // opens it, and badges it with its shape and pane count.
+    // opens it, and shows it by its number and its shape and pane count, not a pane's title.
     h.typ("\x02c");
     h.wait_for(" 1:", 10);
     h.typ("\x02%");
     let end = Instant::now() + Duration::from_secs(10);
-    while !(h.screen()[6].contains("▾ 1:") && h.screen()[6].contains("◫2")) {
+    while !(h.screen()[6].contains("▾ 1 ◫2")) {
         assert!(Instant::now() < end, "window rows:\n{}", h.screen()[..8].join("\n"));
         std::thread::sleep(Duration::from_millis(50));
     }
