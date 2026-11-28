@@ -97,11 +97,7 @@ impl App {
         self.uploading = false;
         match r {
             Ok(path) => {
-                let text = if path.contains(|c: char| c.is_whitespace() || "'\"\\$`".contains(c)) {
-                    crate::worktree::quote(&path)
-                } else {
-                    path.clone()
-                };
+                let text = shell_word(&path);
                 match self.panes.get_mut(&addr) {
                     Some(p) => {
                         let bytes = p.vt.encode_paste(&text);
@@ -112,6 +108,65 @@ impl App {
                 }
             }
             Err(e) => self.notify(format!("no image pasted: {e}")),
+        }
+    }
+}
+
+/// `path` as one literal shell word: as it is when every character is plainly safe, quoted
+/// otherwise (filenames can hold `;`, `|`, `{}`, `*` and the like).
+fn shell_word(path: &str) -> String {
+    let plain = !path.is_empty()
+        && !path.starts_with('~')
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+,:@%=".contains(c));
+    if plain {
+        path.to_string()
+    } else {
+        crate::worktree::quote(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_word;
+
+    /// What `sh` makes of `text`: its words, nothing run.
+    fn words(text: &str) -> Vec<String> {
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("for w in {text}; do printf '%s\\0' \"$w\"; done"))
+            .output()
+            .expect("sh");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .split_terminator('\0')
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn plain_paths_stay_bare() {
+        assert_eq!(shell_word("/tmp/corgi/clipboard.png"), "/tmp/corgi/clipboard.png");
+        assert_eq!(shell_word("/a/b-c_d+e,f:g@h%i=j.png"), "/a/b-c_d+e,f:g@h%i=j.png");
+    }
+
+    #[test]
+    fn any_path_is_one_literal_word() {
+        for name in [
+            "a b.png",
+            "it's.png",
+            "img;{echo,pwned}|sh;.png",
+            "a&b|c<d>e.png",
+            "(x)*?[y]#!.png",
+            "$(echo no)`echo no`$HOME.png",
+            "~x.png",
+            "tab\there.png",
+            "new\nline.png",
+            "\"\\.png",
+        ] {
+            let path = format!("/tmp/{name}");
+            assert_eq!(words(&shell_word(&path)), vec![path.clone()], "{path:?}");
         }
     }
 }
