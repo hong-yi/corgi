@@ -100,7 +100,7 @@ providers. Sources without a `remote_line` always read here.
 3. A segment that can't fit is skipped; smaller, lower-priority ones may still go in.
 4. The result is returned in configured order, left to right.
 
-`App::draw_status_line` computes `free` from what the window tabs and the message leave; tabs are never pushed out.
+`status_line::View::render` computes `free` from what the window tabs and the message leave; tabs are never pushed out.
 `App::segment_style` gives each block its colours: the segment's `bg`/`fg`, else the provider's default.
 
 ## The process runner

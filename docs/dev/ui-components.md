@@ -25,7 +25,8 @@ bar with a two-row header (`app/narrow.rs::draw_header`) and drops the sidebar.
 
 ## Tab bar
 
-`App::draw_status_line` (`app/draw.rs`), left to right:
+`status_line.rs::View::render` draws it; `App::draw_status_line` (`app/draw.rs`) fills the `View` from app state
+(the badge, the prompt, the windows as `status_line::Tab`s, the message, `App::usage_placed`). Left to right:
 
 - the mode badge (`App::mode_badge`: label from `[mode]`, colour from `mode_*` theme tokens; `""` hides it);
 - window tabs with `*` active, `-` last, `Z` zoomed and a status dot, scrolled with `‹ ›` to keep the active tab
@@ -35,7 +36,8 @@ bar with a two-row header (`app/narrow.rs::draw_header`) and drops the sidebar.
   [usage-providers.md](usage-providers.md));
 - the status message (`App::note`), cut with `…` when short of room.
 
-Tabs come first: messages and usage get only the space that's left. Click targets go in `hits.tabs` as `TabHit`.
+Tabs come first: messages and usage get only the space that's left. `render` returns its click targets as
+`status_line::Hit`s, which the app stores in `hits.tabs` as `TabHit`. A prompt takes the row after the badge.
 
 ## Sidebar
 

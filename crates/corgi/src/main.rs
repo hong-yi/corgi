@@ -29,6 +29,7 @@ mod persist;
 mod process;
 mod sidebar;
 mod status;
+mod status_line;
 mod term;
 mod theme;
 mod toast;
