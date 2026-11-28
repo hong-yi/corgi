@@ -106,6 +106,8 @@ pub struct Row {
     pub window: String,
     pub pane: String,
     pub agent: String,
+    /// On a pane row: what its tab says (its name, an agent's summary, else what it runs).
+    pub summary: String,
     pub title: Option<String>,
     pub labels: BTreeMap<String, String>,
     /// On a workspace row: in a linked git worktree.
@@ -190,7 +192,7 @@ impl Label {
 pub struct Inputs<'a> {
     pub doc: &'a Doc,
     pub terminals: &'a BTreeMap<String, Terminal>,
-    /// A pane's display name (title, foreground program, …).
+    /// A pane's display name: its name, an agent's summary, else its title or program.
     pub name: &'a dyn Fn(&str) -> String,
     pub branches: &'a std::collections::HashMap<String, String>,
     /// (workspace, window, pane) you're at.
@@ -300,6 +302,7 @@ fn pane_row(
             .filter(|t| status::agent(t).is_some())
             .map(status::agent_name)
             .unwrap_or_else(|| (i.name)(p)),
+        summary: (i.name)(p),
         title: t.and_then(|t| t.title.clone()),
         labels: t.map(|t| t.labels.clone()).unwrap_or_default(),
         ..Default::default()

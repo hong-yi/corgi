@@ -809,8 +809,9 @@ fn an_agent_leaves_the_sidebar_when_it_clears_or_exits() {
     wait_listed(&h, "agent-one", true);
     // In the sidebar's bottom half, its own box, under the tree's.
     let s = sidebar(&h);
-    let at = s.iter().position(|l| l.contains("agent-one")).unwrap();
+    // (Its window in the tree goes by it too: look for its row in the agents' box.)
     let title = s.iter().position(|l| l.contains("│ Agents")).unwrap();
+    let at = title + s[title..].iter().position(|l| l.contains("agent-one")).unwrap();
     assert!(
         title >= (ROWS as usize - 1) / 2 - 1 && at > title,
         "agents box at {title}, agent at {at}:\n{}",
