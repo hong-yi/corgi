@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-11-29
+
 ### Changed
 
 - Sidebar and tree chooser: a pane row shows what its agent says it's doing (Claude Code's session title) instead of only `claude-code`, and an unnamed window goes by that too, without the agent's spinner. New row token `{summary}`, which the default `pane_row` uses.
