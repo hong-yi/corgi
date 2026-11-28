@@ -10,7 +10,7 @@ Set in `[sidebar]` (see [configuration](configuration.md#sidebar)). The tree cho
 |---|---|---|
 | `workspace_row` | A workspace in the tree. | `"{state} {workspace} {home} {branch}"` |
 | `window_row` | A window in the tree. | `"{state} {window} {panes}"` |
-| `pane_row` | A pane in the tree (windows with more than one pane, unfolded). | `"{state} {agent}"` |
+| `pane_row` | A pane in the tree (windows with more than one pane, unfolded). | `"{state} {summary}"` |
 | `agent_row` | A row in the agents list. | `"{state} {agent} {workspace}:{window}"` |
 
 Machine rows (once you have other machines) have no template: they show the line's state, the machine's name and what's wrong with it. Repository headings have none either: they show the repository's (or folder's) name, and how many of its agents wait for you (`● 2`); folded, the state rolled up from under it.
@@ -24,11 +24,12 @@ Machine rows (once you have other machines) have no template: they show the line
 | `{branch}` | The git branch of the workspace's folder. Drawn muted. Left out when the row already goes by it (`main`, `brave-river`). | yes | | | |
 | `{home}` | `⌂`, muted, for a workspace in its repository's own checkout (not a worktree); nothing otherwise. | yes | | | |
 | `{machine}` | The workspace's machine; nothing on this machine. | yes | yes | yes | |
-| `{window}` | `index:name` (`0:zsh`). | | yes | yes | yes |
+| `{window}` | `index:name` (`0:zsh`). An unnamed window goes by its focused pane's `{summary}`. | | yes | yes | yes |
 | `{panes}` | A split window's shape and pane count, muted: `◫3` (side by side), `⊟2` (stacked), `⊞4` (both), with ` Z` while a pane is zoomed. Nothing for a one-pane window. | | yes | | |
 | `{pane_count}` | A split window's pane count (`3`). Nothing for a one-pane window. | | yes | | |
 | `{pane}` | The pane's terminal address (`t7`, `vps/t7`). | | | yes | yes |
 | `{agent}` | The agent's name (what it reports, else the program); for a pane without an agent, the pane's name. | | | yes | yes |
+| `{summary}` | What the pane's tab says: the name you gave the pane, else what its agent says it's doing (Claude Code's session title), else its name; for a pane without an agent, the pane's name. | | | yes | yes |
 | `{title}` | The title the terminal set, as core reports it. | | | yes | yes |
 | `{label:KEY}` | The value of label `KEY` on the pane's terminal (see [labels](labels.md)). | | | yes | yes |
 
@@ -40,7 +41,7 @@ Workspaces are listed under a heading for their repository (its own checkout and
 [sidebar]
 workspace_row = "{state} {workspace} {machine} {branch}"
 pane_row = "{state} {agent} {title}"
-agent_row = "{state} {agent} · {label:role}"
+agent_row = "{state} {summary} · {label:role}"
 ```
 
 ## Agent sorting

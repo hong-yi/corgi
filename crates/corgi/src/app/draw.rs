@@ -741,6 +741,14 @@ impl App {
             .unwrap_or_else(|| self.auto_pane_name(addr))
     }
 
+    /// What a pane's tab says: the name you gave it, an agent's summary of what it's doing
+    /// (else its name), else what it runs. The tree's panes and windows go by it.
+    pub(super) fn pane_summary(&self, addr: &str) -> String {
+        let vt = self.panes.get(addr).and_then(|p| p.title.as_deref());
+        crate::pane_title::text(crate::config::PaneTitle::Agent, self.terminals.get(addr), vt, "")
+            .unwrap_or_else(|| self.pane_name(addr))
+    }
+
     /// What a pane runs (its title, the program in front, …), whatever it's named.
     pub(super) fn auto_pane_name(&self, addr: &str) -> String {
         if let Some(p) = self.panes.get(addr) {

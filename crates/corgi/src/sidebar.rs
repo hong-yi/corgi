@@ -248,6 +248,7 @@ pub fn tree_line(
         "window" => Some(row.window.clone()),
         "pane" => Some(row.pane.clone()),
         "agent" => Some(row.agent.clone()),
+        "summary" => Some(row.summary.clone()),
         "title" => row.title.clone(),
         k => k.strip_prefix("label:").and_then(|l| row.labels.get(l).cloned()),
     };
@@ -527,6 +528,7 @@ impl View<'_> {
                 let r = &a.row;
                 let get = |k: &str| match k {
                     "agent" => Some(r.agent.clone()),
+                    "summary" => Some(r.summary.clone()),
                     "workspace" => Some(r.workspace.clone()),
                     "window" => Some(r.window.clone()),
                     "pane" => Some(r.pane.clone()),
@@ -776,6 +778,7 @@ mod tests {
                 }),
                 depth: 2,
                 agent: "claude".into(),
+                summary: "Fix login".into(),
                 state: Some(Agent::Working),
                 ..Default::default()
             },
@@ -816,7 +819,11 @@ mod tests {
         assert_eq!(text(&buf, 0), " Workspaces                │");
         assert_eq!(text(&buf, 1), " ▾ ● kelpie main           │");
         assert_eq!(text(&buf, 2), " └─▾ ● 0:edit              │");
-        assert_eq!(text(&buf, 3), "   └── ● claude            │");
+        assert_eq!(
+            text(&buf, 3),
+            "   └── ● Fix login         │",
+            "what the agent says it's doing"
+        );
         assert_eq!(text(&buf, 4), " ▸ api                     │");
         assert_eq!(text(&buf, 6), " Agents                    │");
         assert_eq!(text(&buf, 7), " ● claude kelpie:0:edit    │");

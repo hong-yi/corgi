@@ -765,7 +765,7 @@ impl App {
     fn with_tree<T>(&self, f: impl FnOnce(&crate::tree::Inputs) -> T) -> T {
         let (ws, win) = self.active().unwrap_or_default();
         let pane = self.window().map(|w| w.focus.clone()).unwrap_or_default();
-        let name = |p: &str| self.pane_name(p);
+        let name = |p: &str| self.pane_summary(p);
         let inputs = crate::tree::Inputs {
             doc: &self.doc,
             terminals: &self.terminals,
