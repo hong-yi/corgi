@@ -199,6 +199,16 @@ command = "new-workspace -w"
 
 As `rename-window`, for the workspace.
 
+### rename-branch
+
+`rename-branch [name]`
+
+Renames the git branch of the current workspace's worktree, with `git branch -m` where the
+worktree is (on its machine). With a name, at once; without one, in a dialog that starts at
+`wt/<what its agent is doing>` when the branch is a generated one (`worktree/brave-river-1a2b`).
+It refuses a branch that has been pushed (one with an upstream) and a name that's taken. The
+worktree's folder doesn't move. See [worktrees](worktrees.md#renaming-the-branch).
+
 ### kill-workspace
 
 `kill-workspace` (alias `kill-session`)
@@ -446,6 +456,7 @@ Reads the config file again (the one corgi started with). With a path (`~` works
 | `previous-pane` | |
 | `previous-window` | `prev` |
 | `previous-workspace` | |
+| `rename-branch` | |
 | `rename-pane` | |
 | `rename-window` | `renamew` |
 | `rename-workspace` | `rename-session`, `rename` |

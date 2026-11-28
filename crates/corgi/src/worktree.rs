@@ -32,6 +32,102 @@ pub fn new_branch(seed: u64) -> String {
     format!("worktree/{a}-{n}-{:04x}", (seed >> 8) & 0xffff)
 }
 
+/// What a branch `new_branch` made is called in a name: `worktree/brave-river-1a2b` →
+/// `brave-river`. `None` for any other branch.
+pub fn generated(branch: &str) -> Option<String> {
+    let rest = branch.strip_prefix("worktree/")?;
+    let (words, hex) = rest.rsplit_once('-')?;
+    let (adj, noun) = words.split_once('-')?;
+    let ok = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase());
+    (hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()) && ok(adj) && ok(noun)).then(|| words.to_string())
+}
+
+/// A branch as part of a name: a generated one trimmed (`brave-river`), else its slug
+/// (`feat/Login` → `feat-login`).
+pub fn branch_name(branch: &str) -> String {
+    generated(branch).unwrap_or_else(|| slug(branch))
+}
+
+/// The longest a task name gets.
+const TASK_MAX: usize = 32;
+
+/// An agent's terminal title as a name: the glyphs and spinners in front dropped, lowercase,
+/// runs of anything but letters and digits one `-`, cut at a `-` to 32 characters at most.
+/// `✳ Fix login redirect` → `fix-login-redirect`. `None` when nothing's left.
+pub fn task_name(title: &str) -> Option<String> {
+    let text = title.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if !text.chars().any(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let s = slug(text);
+    if s.len() <= TASK_MAX {
+        return Some(s);
+    }
+    let cut = &s[..TASK_MAX];
+    Some(match cut.rfind('-') {
+        Some(k) if k > 0 => cut[..k].to_string(),
+        _ => cut.to_string(),
+    })
+}
+
+/// How long a title must stay the same before it names a workspace.
+pub const STEADY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A workspace's task name, kept steady: agents change their titles as they work, and the
+/// sidebar shouldn't flicker with them. A name is taken once it has stayed the same for
+/// [`STEADY`]; one that goes away leaves the last taken in place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Steady {
+    seen: Option<String>,
+    since: Option<std::time::Instant>,
+    kept: Option<String>,
+}
+
+impl Steady {
+    /// The name now.
+    pub fn name(&self, now: std::time::Instant) -> Option<&str> {
+        match (&self.seen, self.since) {
+            (Some(s), Some(t)) if now.saturating_duration_since(t) >= STEADY => Some(s),
+            _ => self.kept.as_deref(),
+        }
+    }
+
+    /// What the title says now (as a name, if it makes one).
+    pub fn see(&mut self, name: Option<String>, now: std::time::Instant) {
+        if name == self.seen {
+            return;
+        }
+        if let Some(k) = self.name(now).map(str::to_string) {
+            self.kept = Some(k);
+        }
+        self.seen = name;
+        self.since = Some(now);
+    }
+
+    /// When the name seen now will be taken, if that's still to come.
+    pub fn ripens(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let at = self.since? + STEADY;
+        (self.seen.is_some() && at > now).then_some(at)
+    }
+}
+
+/// The shell line that renames a worktree's branch `old` to `new`, in `folder` (any folder
+/// of it), unless it has been pushed (it has an upstream) or `new` is taken: then it fails,
+/// saying why.
+pub fn rename_script(folder: &str, old: &str, new: &str) -> String {
+    let (f, o, n) = (quote(folder), quote(old), quote(new));
+    format!(
+        "cd {f} && \
+         if git rev-parse --abbrev-ref {o}@{{upstream}} >/dev/null 2>&1; \
+         then echo \"error: {old_s} has been pushed\" >&2; exit 1; fi; \
+         if git show-ref --verify --quiet refs/heads/{n}; \
+         then echo \"error: there's a branch {new_s} already\" >&2; exit 1; fi; \
+         git branch -m {o} {n}",
+        old_s = old.replace(['"', '\\', '$', '`'], ""),
+        new_s = new.replace(['"', '\\', '$', '`'], ""),
+    )
+}
+
 /// `s` for `sh`, quoted; a leading `~/` stays the home directory.
 pub fn quote(s: &str) -> String {
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
@@ -161,6 +257,53 @@ mod tests {
     use std::process::Command;
 
     #[test]
+    fn generated_branches_are_trimmed_in_names() {
+        assert_eq!(generated("worktree/brave-river-1a2b").as_deref(), Some("brave-river"));
+        assert_eq!(generated(&new_branch(98765)).map(|n| n.matches('-').count()), Some(1));
+        assert_eq!(generated("worktree/brave-river"), None, "no hex");
+        assert_eq!(generated("feat/brave-river-1a2b"), None);
+        assert_eq!(branch_name("worktree/calm-otter-7f3e"), "calm-otter");
+        assert_eq!(branch_name("feat/Login"), "feat-login");
+    }
+
+    #[test]
+    fn titles_become_task_names() {
+        assert_eq!(task_name("✳ Fix login redirect").as_deref(), Some("fix-login-redirect"));
+        assert_eq!(task_name("⠋ Fix login redirect").as_deref(), Some("fix-login-redirect"));
+        assert_eq!(
+            task_name("Add diff viewer (split, unified)").as_deref(),
+            Some("add-diff-viewer-split-unified")
+        );
+        assert_eq!(task_name("✳  ").as_deref(), None);
+        assert_eq!(task_name("").as_deref(), None);
+        let long = task_name("Refactor the sidebar tree so repositories group their workspaces").unwrap();
+        assert_eq!(long, "refactor-the-sidebar-tree-so");
+        assert!(long.len() <= 32 && !long.ends_with('-'));
+    }
+
+    #[test]
+    fn a_title_names_only_once_it_holds_still() {
+        let t0 = std::time::Instant::now();
+        let s = |n: u64| t0 + std::time::Duration::from_secs(n);
+        let mut st = Steady::default();
+        st.see(Some("fix-login".into()), s(0));
+        assert_eq!(st.name(s(4)), None, "not yet");
+        assert_eq!(st.ripens(s(4)), Some(s(5)));
+        assert_eq!(st.name(s(5)), Some("fix-login"));
+        assert_eq!(st.ripens(s(5)), None);
+        // A new title each second never takes over: the steady one stays.
+        for k in 6..12 {
+            st.see(Some(format!("step-{k}")), s(k));
+            assert_eq!(st.name(s(k)), Some("fix-login"));
+        }
+        // Gone: the last taken stays.
+        st.see(None, s(12));
+        assert_eq!(st.name(s(30)), Some("fix-login"));
+        st.see(Some("add-tests".into()), s(30));
+        assert_eq!(st.name(s(35)), Some("add-tests"));
+    }
+
+    #[test]
     fn slugs_and_branches() {
         assert_eq!(slug("worktree/brave-river"), "worktree-brave-river");
         assert_eq!(slug("issue/137 Worktree Spaces"), "issue-137-worktree-spaces");
@@ -185,6 +328,71 @@ mod tests {
         assert_eq!(unbase64("").unwrap(), b"");
         assert_eq!(unbase64("YQ==").unwrap(), b"a");
         assert!(unbase64("!!!!").is_none());
+    }
+
+    /// Renaming a worktree's branch, with git: done; refused when pushed or the name is taken.
+    #[test]
+    fn rename_script_renames_unpushed_branches_only() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("corgi-rn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let o = Command::new("git").current_dir(&repo).args(args).output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&[
+            "-c",
+            "user.email=h@example.invalid",
+            "-c",
+            "user.name=h",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ]);
+        let tree = root.join("trees/wt");
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "worktree/brave-river-1a2b",
+            tree.to_str().unwrap(),
+        ]);
+        let run = |old: &str, new: &str| {
+            let line = rename_script(tree.to_str().unwrap(), old, new);
+            Command::new("sh").arg("-c").arg(line).output().unwrap()
+        };
+        let head = || {
+            let o = Command::new("git")
+                .current_dir(&tree)
+                .args(["symbolic-ref", "--short", "HEAD"])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+
+        git(&["branch", "wt/taken"]);
+        let o = run("worktree/brave-river-1a2b", "wt/taken");
+        assert!(!o.status.success());
+        assert!(String::from_utf8_lossy(&o.stderr).contains("already"), "{o:?}");
+        assert_eq!(head(), "worktree/brave-river-1a2b");
+
+        assert!(run("worktree/brave-river-1a2b", "wt/fix-login").status.success());
+        assert_eq!(head(), "wt/fix-login", "the worktree is on it, renamed");
+
+        // Pushed (it has an upstream): left alone.
+        git(&["branch", "--set-upstream-to=main", "wt/fix-login"]);
+        let o = run("wt/fix-login", "wt/other");
+        assert!(String::from_utf8_lossy(&o.stderr).contains("has been pushed"), "{o:?}");
+        assert_eq!(head(), "wt/fix-login");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The real thing, with git, in a scratch repository.

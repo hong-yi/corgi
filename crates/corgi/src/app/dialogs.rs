@@ -53,6 +53,12 @@ pub(super) enum Does {
     RenameMachine {
         name: String,
     },
+    /// Rename a worktree's branch (`old`), in `folder`, on `machine`.
+    RenameBranch {
+        folder: String,
+        old: String,
+        machine: Option<String>,
+    },
     /// Forget a machine (its workspaces close here).
     RemoveMachine {
         name: String,
@@ -67,7 +73,8 @@ impl Does {
             Does::RenameWorkspace { .. }
             | Does::RenameWindow { .. }
             | Does::RenamePane { .. }
-            | Does::RenameMachine { .. } => Badge::Rename,
+            | Does::RenameMachine { .. }
+            | Does::RenameBranch { .. } => Badge::Rename,
             Does::Close(_) | Does::RemoveWorktree { .. } | Does::RemoveMachine { .. } => Badge::Confirm,
             Does::Info => Badge::Info,
         }
@@ -457,6 +464,13 @@ impl App {
                 machine,
                 workspace,
             } => self.remove_worktree(folder, path, *force, machine.clone(), workspace.clone()),
+            Does::RenameBranch { folder, old, machine } => {
+                let new = f.value("name").trim().to_string();
+                if new.is_empty() {
+                    return Err("a branch needs a name".into());
+                }
+                self.rename_branch(folder, old, &new, machine.clone());
+            }
             Does::Create(DialogKind::NewWorkspace) => {
                 let machine = Some(f.value("machine")).filter(|m| !m.is_empty());
                 let folder = folder(&f.value("folder"), machine.is_none())?;

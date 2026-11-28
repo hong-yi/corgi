@@ -8,8 +8,9 @@ where they differ.
 
 ## The workspace tree
 
-The sidebar and the tree chooser show the same tree: workspaces, their windows, and the panes of
-windows that have more than one. Each row has a status dot, rolled up from the panes below it (see
+The sidebar and the tree chooser show the same tree: a heading for each repository (or folder
+outside git), its workspaces, their windows, and the panes of windows that have more than one (see
+[how worktree workspaces group](worktrees.md#how-worktree-workspaces-group)). Each row has a status dot, rolled up from the panes below it (see
 [agent status](agent-status.md)). Once core knows other machines, machines are the top level: this
 machine first, then each other one with the state of its line (see
 [remote machines](remote-machines.md)).
@@ -27,6 +28,10 @@ on its own when the terminal is under 60 columns wide. See [configuration](confi
 
 With the mouse, click `▾` or `▸` to fold a row, and click a row or an agent to go there.
 
+A window with more than one pane says so on its row: `◫3` is three panes side by side, `⊟2` two
+stacked, `⊞4` both, and ` Z` means one of them is zoomed to fill the window. Splitting a pane opens
+its window's row, so the new pane shows in the tree; fold it again and it stays folded.
+
 ### Giving the sidebar the keyboard
 
 Press `C-b ←` (or `C-b h`) in the left-most pane. The sidebar's border lights up, the badge says
@@ -38,7 +43,7 @@ pane:
 | `↑` `↓`, `k` `j` | Move the cursor. `↓` past the tree's last row goes into the agents list; `↑` on the first agent comes back. |
 | `a` | Into the agents list, or back to the tree where the cursor was. |
 | `Home` / `End` | First / last row of the list the cursor is in. |
-| `→` `l` / `←` `h` | Open / close the row. `←` on a closed or leaf row goes to its parent. |
+| `→` `l` / `←` `h` | Open / close the row. `←` on a closed or leaf row folds the row it's under and goes to it. |
 | `Tab` | Open or close the row. |
 | `Enter` | Go to that workspace, window or pane. The keyboard goes back to the panes. |
 | `m` | The action menu for that row (see [below](#action-menus)). |
@@ -77,15 +82,17 @@ The badge says CHOOSE.
 |---|---|
 | `↑` `↓`, `C-p` `C-n`, `C-k` `C-j` | Move. |
 | `Home` / `End` | First row / the "+ New workspace" row. |
-| `→` / `←` | Open / close the row. `←` on a closed or leaf row goes to its parent. |
+| `→` / `←` | Open / close the row. `←` on a closed or leaf row folds the row it's under and goes to it. |
 | `Tab` | Open or close the row. |
 | Typing | Filter. |
 | `Backspace`, `C-u` | Delete a character / clear the filter. |
 | `Enter` | Go there. |
 | `Esc` | Clear the filter; with no filter, close. `C-c` and `C-g` close. |
 
-The filter ignores case. It matches a workspace's name and git branch, a window's `index:name`,
-and a pane's address, agent and title. Matches are shown with their parents, unfolded.
+The filter ignores case. It matches a repository heading's name and folder (then all its
+workspaces show), a workspace's whole name, the name it's listed by and its git branch, a window's
+`index:name`, and a pane's address, agent and title. Matches are shown with their parents,
+unfolded.
 
 Below the tree, "+ New workspace…" opens the New Workspace dialog. Move past the last row (or
 press `End`) to reach it. When the filter matches nothing, the cursor is already there, and the

@@ -114,6 +114,17 @@ pub fn agent_name(t: &Terminal) -> String {
         .unwrap_or_else(|| t.address.clone())
 }
 
+/// The state as a word (the chooser's agent column).
+pub fn word(a: Agent) -> &'static str {
+    match a {
+        Agent::Blocked => "waiting",
+        Agent::Done => "done",
+        Agent::Working => "working",
+        Agent::Idle => "idle",
+        Agent::Unknown => "",
+    }
+}
+
 pub fn glyph(a: Agent, style: Indicators) -> &'static str {
     match (style, a) {
         (Indicators::Dots, Agent::Idle) => "○",

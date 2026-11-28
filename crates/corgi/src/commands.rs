@@ -45,6 +45,8 @@ pub enum Action {
         worktree: bool,
     },
     RenameWorkspace(Option<String>),
+    /// A worktree's generated branch, renamed: to this, else (asked first) to its agent's task.
+    RenameBranch(Option<String>),
     KillWorkspace,
     PrevWorkspace,
     NextWorkspace,
@@ -215,6 +217,7 @@ pub const NAMES: &[&str] = &[
     "previous-pane",
     "previous-window",
     "previous-workspace",
+    "rename-branch",
     "rename-pane",
     "run-shell",
     "rename-window",
@@ -474,6 +477,7 @@ pub fn parse(line: &str) -> Result<Action, String> {
         }
         "rename-workspace" | "rename-session" | "rename" => Action::RenameWorkspace(a("", "")?.rest_line()),
         "rename-pane" => Action::RenamePane(a("", "")?.rest_line()),
+        "rename-branch" => Action::RenameBranch(a("", "")?.rest_line()),
         "kill-workspace" | "kill-session" => Action::KillWorkspace,
         "next-workspace" => Action::NextWorkspace,
         "previous-workspace" => Action::PrevWorkspace,

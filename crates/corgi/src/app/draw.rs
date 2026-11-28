@@ -320,6 +320,8 @@ impl App {
                 let rows = self.tree_rows(&ch.filter);
                 // Narrow: the whole screen, like a phone's switcher.
                 ch.full = self.narrow;
+                let home = crate::paths::home().display().to_string();
+                let ago = |ws: &str| self.last_activity(ws).map(|at| crate::chooser::age(at.elapsed()));
                 ch.render(
                     &rows,
                     // Like every dialog: centred on the whole window.
@@ -328,6 +330,7 @@ impl App {
                     &self.config.sidebar,
                     &theme,
                     self.config.ui.indicators,
+                    &crate::chooser::Extra { ago: &ago, home: &home },
                 );
                 self.mode = Mode::Chooser(ch);
             }
@@ -744,7 +747,10 @@ impl App {
             return p.name();
         }
         let t = self.terminals.get(addr);
-        t.and_then(|t| t.title.clone().filter(|s| !s.is_empty()))
+        t.and_then(|t| t.title.as_deref())
+            .map(crate::pane_title::without_user_host)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
             .or_else(|| t.and_then(|t| t.foreground.as_ref().map(|f| f.name.clone())))
             .or_else(|| t.and_then(|t| t.argv.first().cloned()))
             .unwrap_or_else(|| addr.to_string())

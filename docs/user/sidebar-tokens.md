@@ -8,12 +8,12 @@ Set in `[sidebar]` (see [configuration](configuration.md#sidebar)). The tree cho
 
 | Key | Row | Default |
 |---|---|---|
-| `workspace_row` | A workspace in the tree. | `"{state} {workspace} {branch}"` |
-| `window_row` | A window in the tree. | `"{state} {window}"` |
+| `workspace_row` | A workspace in the tree. | `"{state} {workspace} {home} {branch}"` |
+| `window_row` | A window in the tree. | `"{state} {window} {panes}"` |
 | `pane_row` | A pane in the tree (windows with more than one pane, unfolded). | `"{state} {agent}"` |
 | `agent_row` | A row in the agents list. | `"{state} {agent} {workspace}:{window}"` |
 
-Machine rows (once you have other machines) have no template: they show the line's state, the machine's name and what's wrong with it.
+Machine rows (once you have other machines) have no template: they show the line's state, the machine's name and what's wrong with it. Repository headings have none either: they show the repository's (or folder's) name, and how many of its agents wait for you (`● 2`); folded, the state rolled up from under it.
 
 ## Tokens
 
@@ -21,9 +21,12 @@ Machine rows (once you have other machines) have no template: they show the line
 |---|---|---|---|---|---|
 | `{state}` | The status glyph in its colour (rolled up: the most urgent below it), per `ui.indicators`. Nothing when there's no agent. | yes | yes | yes | yes |
 | `{workspace}` | The workspace's name: yours, else the checkout's or folder's name. | yes | yes | yes | yes |
-| `{branch}` | The git branch of the workspace's folder. Drawn muted. | yes | | | |
+| `{branch}` | The git branch of the workspace's folder. Drawn muted. Left out when the row already goes by it (`main`, `brave-river`). | yes | | | |
+| `{home}` | `⌂`, muted, for a workspace in its repository's own checkout (not a worktree); nothing otherwise. | yes | | | |
 | `{machine}` | The workspace's machine; nothing on this machine. | yes | yes | yes | |
 | `{window}` | `index:name` (`0:zsh`). | | yes | yes | yes |
+| `{panes}` | A split window's shape and pane count, muted: `◫3` (side by side), `⊟2` (stacked), `⊞4` (both), with ` Z` while a pane is zoomed. Nothing for a one-pane window. | | yes | | |
+| `{pane_count}` | A split window's pane count (`3`). Nothing for a one-pane window. | | yes | | |
 | `{pane}` | The pane's terminal address (`t7`, `vps/t7`). | | | yes | yes |
 | `{agent}` | The agent's name (what it reports, else the program); for a pane without an agent, the pane's name. | | | yes | yes |
 | `{title}` | The title the terminal set, as core reports it. | | | yes | yes |
@@ -31,7 +34,7 @@ Machine rows (once you have other machines) have no template: they show the line
 
 A token with no value (an empty column above, a workspace not in git, a label that isn't set, a token corgi doesn't know) vanishes, and the doubled space it leaves is closed up. A `{` without a closing `}` is kept as text.
 
-A workspace that is a git worktree of another workspace's repository is listed under it with `↳` before its row.
+Workspaces are listed under a heading for their repository (its own checkout and its worktrees), or for their folder outside git. `{workspace}` there is the name as listed under it (see [how a workspace is named](workspaces-and-windows.md#how-a-workspace-is-named)); `agent_row`'s is the whole name.
 
 ```toml
 [sidebar]
@@ -46,7 +49,7 @@ agent_row = "{state} {agent} · {label:role}"
 
 | Value | Order |
 |---|---|
-| `"grouped"` (default) | The tree's order: workspaces (each worktree workspace after its repository's), windows, then panes in the order they were made. |
+| `"grouped"` (default) | The tree's order: repositories, their workspaces, windows, then panes in the order they were made. |
 | `"priority"` | Most urgent first: waiting for you, finished unseen, working, idle, unknown; ties in the tree's order. |
 
 `select-agent N` and `next-agent` always use the tree's order, whatever `agent_sort` says.

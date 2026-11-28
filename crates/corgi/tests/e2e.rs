@@ -547,8 +547,10 @@ fn sidebar_toggle_and_config_reload() {
         if s[0].starts_with("┌──")
             && s[1].starts_with("│ Workspaces")
             && s[2].starts_with("├──")
+            // Its folder's heading, the workspace under it, its window.
             && s[3].starts_with("│ ▾ c")
-            && s[4].contains("0:")
+            && s[4].contains("▾ c")
+            && s[5].contains("0:")
             && tab_row(&s).is_some()
         {
             break s;
@@ -584,13 +586,14 @@ fn sidebar_toggle_and_config_reload() {
     // A lone Esc then more keys at once would read as Alt+key: give it a moment.
     std::thread::sleep(Duration::from_millis(200));
 
-    // The tree: a second window shows under the workspace; splitting one makes it foldable.
+    // The tree: a second window shows under the workspace; splitting one makes it foldable,
+    // opens it, and badges it with its shape and pane count.
     h.typ("\x02c");
     h.wait_for(" 1:", 10);
     h.typ("\x02%");
     let end = Instant::now() + Duration::from_secs(10);
-    while !h.screen()[5].contains("▸ 1:") {
-        assert!(Instant::now() < end, "window rows:\n{}", h.screen()[..7].join("\n"));
+    while !(h.screen()[6].contains("▾ 1:") && h.screen()[6].contains("◫2")) {
+        assert!(Instant::now() < end, "window rows:\n{}", h.screen()[..8].join("\n"));
         std::thread::sleep(Duration::from_millis(50));
     }
     h.typ("echo IN-WINDOW-ONE\r");
@@ -638,8 +641,8 @@ fn sidebar_toggle_and_config_reload() {
     h.typ("\x1b");
     h.typ("\x1b");
     let end = Instant::now() + Duration::from_secs(5);
-    while h.screen()[4].contains("0:") || !h.screen()[3].starts_with("│ ▸ c") {
-        assert!(Instant::now() < end, "not folded:\n{}", h.screen()[..6].join("\n"));
+    while h.screen()[5].contains("0:") || !h.screen()[4].contains("▸ c") {
+        assert!(Instant::now() < end, "not folded:\n{}", h.screen()[..7].join("\n"));
         std::thread::sleep(Duration::from_millis(50));
     }
 
@@ -2009,11 +2012,11 @@ fn worktrees_listed_opened_grouped_and_removed() {
         "the open, main checkout:\n{all}"
     );
     assert!(s.iter().any(|l| l.contains("feat") && l.contains("changes")), "{all}");
-    // Open feat: a workspace, listed under the repository's.
+    // Open feat: a workspace, listed under the repository's heading with the main checkout's.
     pause();
     h.typ("j\r");
     let end = Instant::now() + Duration::from_secs(15);
-    while live(&core).len() != 2 || !sidebar(&h).contains("↳") {
+    while live(&core).len() != 2 || !sidebar(&h).contains("─▾ feat") {
         assert!(
             Instant::now() < end,
             "{} terminals:\n{}",
@@ -2023,8 +2026,13 @@ fn worktrees_listed_opened_grouped_and_removed() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let sb = sidebar(&h);
-    let (r, f) = (sb.find("repo").unwrap(), sb.find("↳ ").unwrap());
-    assert!(r < f && sb[f..].starts_with("↳ feat"), "under it:\n{sb}");
+    let (r, m, f) = (
+        sb.find("▾ repo").unwrap(),
+        sb.find("main ⌂").unwrap(),
+        sb.find("─▾ feat").unwrap(),
+    );
+    assert!(r < m && m < f, "both under it:\n{sb}");
+    assert_eq!(sb.matches("▾ repo").count(), 1, "one heading:\n{sb}");
 
     // Remove it: asked, with what would be lost; its workspace goes, then the worktree.
     h.typ("\x02W");
@@ -2085,8 +2093,14 @@ fn workspace_names_follow_its_first_pane() {
     let mut h = Corgi::spawn(&core);
     h.wait_for("Workspaces", 10);
     h.wait_for("$", 10);
-    // Under the sidebar's header row and its line.
-    let row = |h: &Corgi| h.screen()[3].chars().take(26).collect::<String>();
+    // Under the sidebar's header row and its line: the folder's heading, then the workspace.
+    let row = |h: &Corgi| {
+        h.screen()[3..5]
+            .iter()
+            .map(|l| l.chars().take(26).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     let until = |want: &str, h: &Corgi| {
         let end = Instant::now() + Duration::from_secs(15);
         while !row(h).contains(want) {
@@ -2098,9 +2112,10 @@ fn workspace_names_follow_its_first_pane() {
     // Another folder: named after it.
     h.typ("cd notes\r");
     until("▾ notes", &h);
-    // Deep in a git checkout: named after the checkout, with its branch.
+    // Deep in a git checkout: under the checkout's heading, going by its branch.
     h.typ("cd ../proj/src/deep\r");
-    until("▾ proj main", &h);
+    until("▾ proj", &h);
+    until("main ⌂", &h);
     // A name of its own stays, wherever it goes.
     h.typ("\x02$");
     h.wait_for("Rename Workspace", 5);
@@ -2221,7 +2236,8 @@ fn a_machine_reached_by_a_command() {
     // The segment follows the workspace there; its branch comes from there.
     h.wait_for("[emcx]", 10);
     if git_ok {
-        h.wait_for("repo trunk", 15);
+        // Under its repository's heading, it goes by its branch, in the repository's own checkout.
+        h.wait_for("trunk ⌂", 15);
     }
     // An image pasted there (the clipboard holds only one: the paste is empty) lands beside
     // its terminal, in the other session, and its path is pasted.

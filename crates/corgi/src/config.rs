@@ -183,12 +183,16 @@ pub enum PasteImages {
 pub struct Worktrees {
     /// Where they go: `<directory>/<repository>/<branch>`. `~` is home on the machine.
     pub directory: String,
+    /// Once a worktree's agent says what it's doing, offer (once) to rename its generated
+    /// branch after it: `worktree/brave-river-1a2b` → `wt/fix-login-redirect`.
+    pub offer_branch_rename: bool,
 }
 
 impl Default for Worktrees {
     fn default() -> Worktrees {
         Worktrees {
             directory: "~/.corgi/worktrees".into(),
+            offer_branch_rename: true,
         }
     }
 }
@@ -680,8 +684,8 @@ impl Default for Sidebar {
             header: SidebarHeader::Row,
             padding: 1,
             width: 26,
-            workspace_row: "{state} {workspace} {branch}".into(),
-            window_row: "{state} {window}".into(),
+            workspace_row: "{state} {workspace} {home} {branch}".into(),
+            window_row: "{state} {window} {panes}".into(),
             pane_row: "{state} {agent}".into(),
             agent_row: "{state} {agent} {workspace}:{window}".into(),
             agent_sort: AgentSort::Grouped,

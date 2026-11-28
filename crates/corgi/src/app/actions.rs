@@ -151,6 +151,10 @@ impl App {
                 self.open_rename(super::dialogs::Does::RenameWorkspace { ws });
                 false
             }
+            Action::RenameBranch(name) => {
+                self.ask_rename_branch(&ws, name);
+                false
+            }
             Action::KillPane | Action::KillWindow | Action::KillWorkspace => {
                 if !self.ask_close(&action) {
                     self.close_now(&action);
@@ -675,6 +679,20 @@ impl App {
                     None => return self.choose_machine(Some(&m)),
                 }
             }
+            Target::Repo(key) => {
+                // Its workspace you're in (else its first).
+                let ws = self
+                    .doc
+                    .workspaces
+                    .iter()
+                    .filter(|s| self.ws_root(s) == key)
+                    .min_by_key(|s| s.id != self.view)
+                    .map(|s| s.id.clone());
+                match ws {
+                    Some(ws) => (ws, None, None),
+                    None => return,
+                }
+            }
             Target::Workspace(ws) => (ws, None, None),
             Target::Window { ws, win } => (ws, Some(win), None),
             Target::Pane { ws, win, pane } => (ws, Some(win), Some(pane)),
@@ -703,6 +721,13 @@ impl App {
                 sidebar_width: self.sidebar_width,
             },
         );
+    }
+
+    /// What a workspace is grouped by in the tree: its repository's own checkout, else its folder
+    /// (as `git_key`s; what `Target::Repo` holds).
+    pub(super) fn ws_root(&self, s: &crate::model::Workspace) -> String {
+        let key = git_key(s.machine.as_deref(), &self.live_folder(s));
+        self.repos.get(&key).cloned().unwrap_or(key)
     }
 
     /// The workspace tree as the sidebar and chooser show it.
@@ -748,7 +773,7 @@ impl App {
             branches: &self.branches,
             current: (&ws, &win, &pane),
             repos: &self.repos,
-            label: &|s| self.ws_label(s),
+            label: &|s| self.ws_names(s),
             folder: &|s| git_key(s.machine.as_deref(), &self.live_folder(s)),
             machines: &self.machines,
             host: &self.hostname,
@@ -784,17 +809,13 @@ impl App {
         }
     }
 
-    /// Whether a terminal's folder is a workspace's (its first window's first-made pane).
+    /// Whether a terminal's folder is a window's (its first-made pane): the first window's is
+    /// its workspace's, and any other's moves the window out when it's another repository.
     pub(super) fn gives_folder(&self, addr: &str) -> bool {
-        self.doc.workspaces.iter().any(|s| {
-            s.windows
+        self.doc.workspaces.iter().flat_map(|s| &s.windows).any(|w| {
+            crate::tree::made_order(w.root.panes())
                 .first()
-                .and_then(|w| {
-                    crate::tree::made_order(w.root.panes())
-                        .first()
-                        .map(|p| p.as_str() == addr)
-                })
-                .unwrap_or(false)
+                .is_some_and(|p| p.as_str() == addr)
         })
     }
 
@@ -818,10 +839,6 @@ impl App {
         let mut local: Vec<String> = Vec::new();
         let mut remote: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for s in &self.doc.workspaces {
-            let f = self.live_folder(s);
-            if f.is_empty() {
-                continue;
-            }
             let list = match &s.machine {
                 None => &mut local,
                 Some(m) if self.machines.iter().any(|x| &x.name == m && x.is_up()) => {
@@ -829,8 +846,13 @@ impl App {
                 }
                 Some(_) => continue,
             };
-            if !list.contains(&f) {
-                list.push(f);
+            // The workspace's folder, and each other window's (a window in another repository
+            // moves out: `split_off_windows`).
+            let windows = s.windows.iter().skip(1).filter_map(|w| self.window_folder(w));
+            for f in std::iter::once(self.live_folder(s)).chain(windows) {
+                if !f.is_empty() && !list.contains(&f) {
+                    list.push(f);
+                }
             }
         }
         if local.is_empty() && remote.is_empty() {

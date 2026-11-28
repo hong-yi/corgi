@@ -3,6 +3,7 @@
 //! and removing one (asked first; its workspace closes too).
 
 use super::*;
+use crate::form::{Field, Form};
 use crate::worktrees::{Outcome, View, Worktree};
 
 /// What the dialog shows: the worktrees, of which repository (a folder in it), on which machine.
@@ -170,6 +171,104 @@ impl App {
             let note = match exec(&c, &line, machine.as_deref()).await {
                 Ok(_) => format!("removed the worktree at {path}"),
                 Err(e) => format!("not removed: {e}"),
+            };
+            let _ = out.send(Msg::Note(note));
+        });
+    }
+}
+
+impl App {
+    /// A worktree whose branch could be named after its agent's task: (its folder, the
+    /// generated branch, `wt/<task>`). Only for a linked worktree on a branch `new_branch`
+    /// made, once its agent's title has held still.
+    fn branch_offer(&self, s: &crate::model::Workspace) -> Option<(String, String, String)> {
+        let folder = self.live_folder(s);
+        let old = self.branches.get(&git_key(s.machine.as_deref(), &folder))?;
+        crate::worktree::generated(old)?;
+        if !self.ws_names(s).linked {
+            return None;
+        }
+        let task = self.tasks.get(&s.id)?.name(Instant::now())?;
+        Some((folder, old.clone(), format!("wt/{task}")))
+    }
+
+    /// Whether `branch_offer` finds one (the menus' "rename branch" entry).
+    pub(super) fn has_branch_offer(&self, s: &crate::model::Workspace) -> bool {
+        self.branch_offer(s).is_some()
+    }
+
+    /// Offer, once per workspace, to rename the branches `branch_offer` finds: a toast that
+    /// asks when clicked.
+    pub(super) fn offer_renames(&mut self) {
+        if !self.config.worktrees.offer_branch_rename {
+            return;
+        }
+        let offers: Vec<(String, String, String, String)> = self
+            .doc
+            .workspaces
+            .iter()
+            .filter(|s| !self.offered.contains(&s.id))
+            .filter_map(|s| {
+                let (_, old, new) = self.branch_offer(s)?;
+                Some((s.id.clone(), self.ws_label(s), old, new))
+            })
+            .collect();
+        for (ws, place, old, new) in offers {
+            self.offered.insert(ws.clone());
+            let toast = crate::toast::Toast {
+                pane: None,
+                kind: crate::toast::Kind::Info,
+                title: format!("rename the branch to {new}?"),
+                place,
+                body: format!("{old} · click to rename"),
+                until: Instant::now(),
+                offer: Some(ws),
+            };
+            self.toasts.push(toast, Instant::now(), Duration::from_secs(20));
+        }
+    }
+
+    /// `rename-branch [name]`: rename workspace `ws`'s generated worktree branch, to `name` at
+    /// once, or (with none) asked first, with `wt/<task>` to edit.
+    pub(super) fn ask_rename_branch(&mut self, ws: &str, name: Option<String>) {
+        let Some(s) = self.doc.workspace(ws) else { return };
+        let machine = s.machine.clone();
+        let folder = self.live_folder(s);
+        let Some(old) = self.branches.get(&git_key(machine.as_deref(), &folder)).cloned() else {
+            self.notify("this workspace isn't on a git branch".into());
+            return;
+        };
+        if let Some(new) = name.filter(|n| !n.trim().is_empty()) {
+            return self.rename_branch(&folder, &old, new.trim(), machine);
+        }
+        let new = self.branch_offer(s).map(|(_, _, n)| n).unwrap_or_else(|| old.clone());
+        let mut form = Form::new(
+            "Rename Branch",
+            "rename",
+            vec![Field::text("name", "Branch", &new, "the new name")],
+        );
+        form.message = vec![
+            (format!("Rename {old}?"), false),
+            (
+                "not if it has been pushed; the worktree's folder stays where it is".into(),
+                false,
+            ),
+        ];
+        self.mode = Mode::Dialog(dialogs::Dialog {
+            does: dialogs::Does::RenameBranch { folder, old, machine },
+            form,
+            busy: false,
+        });
+    }
+
+    /// Yes, rename it: `git branch -m`, where the worktree is. Its name follows at the next scan.
+    pub(super) fn rename_branch(&mut self, folder: &str, old: &str, new: &str, machine: Option<String>) {
+        let line = crate::worktree::rename_script(folder, old, new);
+        let (c, out, new) = (self.client.clone(), self.out.clone(), new.to_string());
+        tokio::spawn(async move {
+            let note = match exec(&c, &line, machine.as_deref()).await {
+                Ok(_) => format!("renamed the branch to {new}"),
+                Err(e) => format!("not renamed: {e}"),
             };
             let _ = out.send(Msg::Note(note));
         });

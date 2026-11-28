@@ -220,8 +220,10 @@ impl Pane {
             .map(|f| f.name.clone());
         let argv0 = self.record.as_ref().and_then(|r| r.argv.first().cloned());
         self.title
-            .clone()
+            .as_deref()
+            .map(crate::pane_title::without_user_host)
             .filter(|t| !t.is_empty())
+            .map(str::to_string)
             .or(fg)
             .or(argv0)
             .unwrap_or_else(|| self.addr.clone())

@@ -32,6 +32,85 @@ pub struct Chooser {
     pub agent: Option<Target>,
 }
 
+/// What the chooser shows in its columns beyond the sidebar's: how long since each
+/// workspace's agents last changed state (`now`, `2m`), and the home folder (shown as `~`).
+pub struct Extra<'a> {
+    pub ago: &'a dyn Fn(&str) -> Option<String>,
+    pub home: &'a str,
+}
+
+/// From this wide on, workspace rows show their branch, worktree, agent and last activity in
+/// columns; narrower, the sidebar's row.
+pub const COLUMNS_FROM: u16 = 70;
+const BRANCH_W: u16 = 16;
+const WT_W: u16 = 3;
+const AGENT_W: u16 = 20;
+const AGO_W: u16 = 4;
+
+/// `d` as a short age: `now`, `5m`, `2h`, `3d`.
+pub fn age(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h", s / 3600),
+        _ => format!("{}d", s / 86400),
+    }
+}
+
+/// A row in columns (see [`COLUMNS_FROM`]): the tree part (guide, fold, state, name, `⌂`) on
+/// the left, then for a workspace its branch, `wt`, agent and age; for a heading, its folder.
+#[allow(clippy::too_many_arguments)]
+fn columns(
+    row: &Row,
+    guide: &str,
+    cfg: &Sidebar,
+    t: &Theme,
+    ind: Indicators,
+    extra: &Extra,
+    r: Rect,
+    buf: &mut Buffer,
+    style: Style,
+) {
+    let muted = style.fg(t.muted);
+    let name_cfg = Sidebar {
+        workspace_row: cfg.workspace_row.replace("{branch}", ""),
+        ..cfg.clone()
+    };
+    let (spans, _) = tree_line(row, guide, &name_cfg, t, ind);
+    match &row.target {
+        Some(Target::Workspace(ws)) => {
+            let right = BRANCH_W + WT_W + AGENT_W + AGO_W + 3;
+            let name_w = r.width.saturating_sub(right);
+            Line::from(spans)
+                .style(style)
+                .render(Rect::new(r.x, r.y, name_w, 1), buf);
+            let mut x = r.x + name_w;
+            let mut col = |text: String, w: u16, s: Style| {
+                Line::from(Span::styled(text, s)).render(Rect::new(x, r.y, w, 1), buf);
+                x += w + 1;
+            };
+            col(row.branch.clone().unwrap_or_default(), BRANCH_W, muted);
+            col(if row.worktree { "wt".into() } else { String::new() }, WT_W, muted);
+            let word = row.state.map(crate::status::word).unwrap_or_default();
+            col(format!("{} {word}", row.agent).trim().to_string(), AGENT_W, style);
+            col((extra.ago)(ws).unwrap_or_default(), AGO_W, muted);
+        }
+        Some(Target::Repo(_)) => {
+            let mut spans = spans;
+            let folder = match row.folder.strip_prefix(extra.home) {
+                Some(rest) if !extra.home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+                    format!("~{rest}")
+                }
+                _ => row.folder.clone(),
+            };
+            spans.push(Span::styled(format!("   {folder}"), muted));
+            Line::from(spans).style(style).render(r, buf);
+        }
+        _ => Line::from(spans).style(style).render(r, buf),
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Stay,
@@ -141,9 +220,12 @@ impl Chooser {
                 if r.foldable && r.open != want_open {
                     fold.set(r.target.as_ref().unwrap(), want_open);
                 } else if k.code == KeyCode::Left && r.depth > 0 {
-                    // Already closed (or a leaf): go up to the parent row.
+                    // Already closed (or a leaf): fold the row it's under, and go up to it.
                     let parent = rows[..i].iter().rposition(|p| p.depth < r.depth);
                     if let Some(p) = parent {
+                        if let Some(t) = rows[p].target.as_ref().filter(|_| rows[p].foldable && rows[p].open) {
+                            fold.set(t, false);
+                        }
                         move_to(p);
                     }
                 }
@@ -167,7 +249,17 @@ impl Chooser {
         }
     }
 
-    pub fn render(&mut self, rows: &[Row], area: Rect, buf: &mut Buffer, cfg: &Sidebar, t: &Theme, ind: Indicators) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &mut self,
+        rows: &[Row],
+        area: Rect,
+        buf: &mut Buffer,
+        cfg: &Sidebar,
+        t: &Theme,
+        ind: Indicators,
+        extra: &Extra,
+    ) {
         // About three quarters of the screen (more if the tree needs it), within a margin.
         let w = (area.width * 3 / 4)
             .clamp(40, 120)
@@ -231,10 +323,13 @@ impl Chooser {
                 Style::new().fg(t.fg)
             };
             buf.set_style(r, style);
-            let (spans, _) = tree_line(row, &guide[k], cfg, t, ind);
-            Line::from(spans)
-                .style(style)
-                .render(Rect::new(r.x + 1, y, r.width.saturating_sub(2), 1), buf);
+            let at = Rect::new(r.x + 1, y, r.width.saturating_sub(2), 1);
+            if at.width >= COLUMNS_FROM {
+                columns(row, &guide[k], cfg, t, ind, extra, at, buf, style);
+            } else {
+                let (spans, _) = tree_line(row, &guide[k], cfg, t, ind);
+                Line::from(spans).style(style).render(at, buf);
+            }
         }
         if rows.is_empty() {
             Line::from(Span::styled("nothing matches", Style::new().fg(t.muted)))
@@ -314,6 +409,65 @@ mod tests {
         out
     }
 
+    #[test]
+    fn wide_rows_go_in_columns() {
+        let theme = crate::theme::builtin("catppuccin-mocha").unwrap();
+        let rows = [
+            Row {
+                target: Some(Target::Repo("/home/me/src/corgi".into())),
+                foldable: true,
+                open: true,
+                workspace: "corgi".into(),
+                folder: "/home/me/src/corgi".into(),
+                ..Default::default()
+            },
+            Row {
+                target: Some(Target::Workspace("s3".into())),
+                depth: 1,
+                workspace: "fix-login".into(),
+                branch: Some("feat/login".into()),
+                worktree: true,
+                agent: "claude-code".into(),
+                state: Some(crate::status::Agent::Blocked),
+                ..Default::default()
+            },
+        ];
+        let ago = |ws: &str| (ws == "s3").then(|| "2m".to_string());
+        let extra = Extra {
+            ago: &ago,
+            home: "/home/me",
+        };
+        let line = |w: u16, y: u16| {
+            let area = Rect::new(0, 0, w, 12);
+            let mut buf = Buffer::empty(area);
+            let mut ch = Chooser::new(None);
+            ch.full = true;
+            ch.render(
+                &rows,
+                area,
+                &mut buf,
+                &Sidebar::default(),
+                &theme,
+                Indicators::Dots,
+                &extra,
+            );
+            (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()
+        };
+        let head = line(100, 2);
+        assert!(head.contains("▾ corgi   ~/src/corgi"), "{head}");
+        let ws = line(100, 3);
+        for want in ["fix-login", "feat/login", " wt ", "claude-code waiting", "2m"] {
+            assert!(ws.contains(want), "{want:?} in {ws}");
+        }
+        assert!(
+            ws.find("fix-login").unwrap() + 20 < ws.find("feat/login").unwrap(),
+            "the branch in its own column: {ws}"
+        );
+        // Narrow: the sidebar's row.
+        let ws = line(50, 3);
+        assert!(ws.contains("fix-login feat/login") && !ws.contains("waiting"), "{ws}");
+    }
+
     fn key(c: KeyCode) -> KeyEvent {
         KeyEvent::new(c, KeyModifiers::NONE)
     }
@@ -371,7 +525,8 @@ mod tests {
                 pane: "t1".into()
             })
         );
-        // ← on a pane goes to its window; ← again closes it; ← again goes to the workspace.
+        // ← on a pane folds its window and goes to it; ← on the closed window folds the
+        // workspace (the same Fold as the sidebar's) and goes there.
         ch.key(&key(KeyCode::Left), &rows(&fold), &mut fold);
         assert_eq!(
             ch.at,
@@ -380,12 +535,9 @@ mod tests {
                 win: "w1".into()
             })
         );
-        ch.key(&key(KeyCode::Left), &rows(&fold), &mut fold);
         assert_eq!(rows(&fold).len(), 4, "closed");
         ch.key(&key(KeyCode::Left), &rows(&fold), &mut fold);
         assert_eq!(ch.at, Some(Target::Workspace("s1".into())));
-        // Closing the workspace folds the sidebar too (same Fold).
-        ch.key(&key(KeyCode::Left), &rows(&fold), &mut fold);
         assert!(!fold.is_open(&Target::Workspace("s1".into())));
         ch.key(&key(KeyCode::Down), &rows(&fold), &mut fold);
         assert_eq!(
