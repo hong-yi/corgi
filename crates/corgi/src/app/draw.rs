@@ -5,15 +5,15 @@
 use super::{App, Conn, Mode, TabHit};
 use crate::config::{Hints, Position, SidebarMode};
 use crate::keyhints::KeyHints;
-use crate::model::Window;
+use crate::model::{Window, Workspace};
 use crate::pane::{Pane, State};
 use crate::sidebar;
 use crate::status;
+use crate::status_line;
 use crate::theme::Theme;
 use crate::ui;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use std::collections::{HashMap, HashSet};
 use unicode_width::UnicodeWidthStr;
@@ -29,15 +29,6 @@ pub struct Areas {
     pub body: Rect,
     /// …and where the panes themselves go.
     pub panes: Rect,
-}
-
-/// One window in the status line.
-struct Tab {
-    label: String,
-    style: Style,
-    /// Status glyph and its style.
-    dot: Option<(String, Style)>,
-    id: String,
 }
 
 /// Below this width the sidebar would crowd the panes out: it hides.
@@ -433,39 +424,7 @@ impl App {
     }
 
     pub(super) fn draw_status_line(&mut self, f: &mut ratatui::Frame, bar: Rect) {
-        let t = self.theme;
-        let base = Style::new().bg(t.surface).fg(t.fg);
-        f.buffer_mut().set_style(bar, base);
-        self.hits.tabs.clear();
-        // The mode badge first: NORMAL, PREFIX, SIDEBAR, … (configurable; "" hides it).
-        let (label, color) = self.mode_badge();
-        let mut lead = Vec::new();
-        if !label.is_empty() {
-            let style = Style::new().bg(color).fg(t.accent_fg).add_modifier(Modifier::BOLD);
-            lead.push(Span::styled(format!(" {label} "), style));
-            lead.push(Span::styled(" ", base));
-        }
-        let lead_w: u16 = lead.iter().map(|s| s.content.width() as u16).sum();
-        if let Mode::Prompt(p) = &self.mode {
-            let mut spans = lead;
-            spans.push(Span::styled(
-                format!("{} ", p.label),
-                Style::new().fg(t.accent_fg).bg(t.prefix),
-            ));
-            spans.push(Span::raw(format!(" {}", p.text)));
-            f.render_widget(Paragraph::new(Line::from(spans)).style(base), bar);
-            return;
-        }
-        f.render_widget(Paragraph::new(Line::from(lead)).style(base), bar);
-        let bar = Rect::new(
-            bar.x + lead_w.min(bar.width),
-            bar.y,
-            bar.width.saturating_sub(lead_w),
-            1,
-        );
-
-        // Right side first, so the tabs know how much room they have.
-        let right = match (&self.note, self.conn) {
+        let message = match (&self.note, self.conn) {
             (Some((n, at)), _) if at.elapsed() < super::NOTE_FOR => n.clone(),
             (_, Conn::Reconnecting) => "core: reconnecting…".into(),
             _ => {
@@ -473,31 +432,49 @@ impl App {
                 String::new()
             }
         };
-        let right_w = if right.is_empty() { 0 } else { right.width() as u16 + 2 };
-
+        let (label, color) = self.mode_badge();
+        let prompt = match &self.mode {
+            Mode::Prompt(p) => Some((p.label.as_str(), p.text.as_str())),
+            _ => None,
+        };
         let (ws_id, win_id) = self.active().unwrap_or_default();
-        let mut x = bar.x;
-        let put = |f: &mut ratatui::Frame, x: &mut u16, text: &str, style: Style| -> Rect {
-            let w = (text.width() as u16).min(bar.right().saturating_sub(*x));
-            let r = Rect::new(*x, bar.y, w, 1);
-            f.render_widget(Paragraph::new(text.to_string()).style(style), r);
-            *x += w;
-            r
-        };
-        let Some(s) = self.doc.workspace(&ws_id).cloned() else {
-            put(f, &mut x, &format!(" {right} "), Style::new().fg(t.muted).bg(t.surface));
-            return;
-        };
+        let ws = self.doc.workspace(&ws_id);
+        let tabs = ws.map(|s| self.status_tabs(s, &win_id));
+        let active = ws
+            .and_then(|s| s.windows.iter().position(|w| w.id == win_id))
+            .unwrap_or(0);
+        let usage = |free| self.usage_placed(free);
+        let hits = status_line::View {
+            theme: &self.theme,
+            badge: (&label, color),
+            prompt,
+            tabs: tabs.as_deref(),
+            active,
+            message: &message,
+            usage: &usage,
+        }
+        .render(bar, f.buffer_mut());
+        self.hits.tabs = hits
+            .into_iter()
+            .map(|(r, hit)| {
+                let hit = match hit {
+                    status_line::Hit::Window(id) => TabHit::Window(id),
+                    status_line::Hit::NewWindow => TabHit::NewWindow,
+                    status_line::Hit::Usage => TabHit::Usage,
+                };
+                (r, hit)
+            })
+            .collect();
+    }
 
-        // Window tabs, scrolled to keep the active one in view, then a "+".
+    /// The workspace's windows as status line tabs.
+    fn status_tabs(&self, s: &Workspace, win_id: &str) -> Vec<status_line::Tab> {
         let base = self.config.keys.preset.base_index();
-        let tabs: Vec<Tab> = s
-            .windows
+        s.windows
             .iter()
             .enumerate()
             .map(|(i, w)| {
                 let active = w.id == win_id;
-                let name = w.name.clone().unwrap_or_else(|| self.pane_name(&w.focus));
                 let flag = if w.zoomed {
                     "Z"
                 } else if active {
@@ -507,91 +484,21 @@ impl App {
                 } else {
                     ""
                 };
-                let style = if active {
-                    Style::new().bg(t.accent).fg(t.accent_fg).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::new().fg(t.muted).bg(t.surface)
-                };
-                // Inside the tab, on its background: the active tab's block takes it in too.
-                let dot = self.window_state(w).map(|a| {
-                    (
-                        status::glyph(a, self.config.ui.indicators).to_string(),
-                        style.fg(status::color(a, &t)),
-                    )
-                });
-                Tab {
-                    label: format!(" {}:{name}{flag}", i + base),
-                    style,
-                    dot,
+                status_line::Tab {
+                    number: i + base,
+                    name: w.name.clone().unwrap_or_else(|| self.pane_name(&w.focus)),
+                    flag,
+                    active,
+                    dot: self.window_state(w).map(|a| {
+                        (
+                            status::glyph(a, self.config.ui.indicators).to_string(),
+                            status::color(a, &self.theme),
+                        )
+                    }),
                     id: w.id.clone(),
                 }
             })
-            .collect();
-        let widths: Vec<u16> = tabs
-            .iter()
-            .map(|t| t.label.width() as u16 + 1 + t.dot.as_ref().map_or(0, |(g, _)| g.width() as u16 + 1))
-            .collect();
-        // Tabs come first: the right side only reserves a short minimum.
-        let reserve = right_w.min(14);
-        let avail = bar.right().saturating_sub(x).saturating_sub(reserve + 3);
-        let active_i = s.windows.iter().position(|w| w.id == win_id).unwrap_or(0);
-        let (start, end) = sidebar::visible_tabs(&widths, active_i, avail);
-        if start > 0 {
-            put(f, &mut x, "‹", Style::new().fg(t.muted).bg(t.surface));
-        }
-        for tab in &tabs[start..end] {
-            let mut r = put(f, &mut x, &tab.label, tab.style);
-            if let Some((g, gs)) = &tab.dot {
-                r.width += put(f, &mut x, " ", tab.style).width;
-                r.width += put(f, &mut x, g, *gs).width;
-            }
-            r.width += put(f, &mut x, " ", tab.style).width;
-            self.hits.tabs.push((r, TabHit::Window(tab.id.clone())));
-        }
-        if end < tabs.len() {
-            put(f, &mut x, "›", Style::new().fg(t.muted).bg(t.surface));
-        }
-        let plus = put(f, &mut x, " + ", Style::new().fg(t.muted).bg(t.surface));
-        self.hits.tabs.push((plus, TabHit::NewWindow));
-
-        // Usage, right-aligned before the message, in what the tabs leave (never over them).
-        let right_x = bar.right().saturating_sub(right_w.min(bar.right().saturating_sub(x)));
-        let free = right_x.saturating_sub(x + 2) as usize;
-        let placed = self.usage_placed(free);
-        if !placed.is_empty() {
-            // Blocks, each on its own colours, a column apart.
-            use crate::usage::{GAP, PAD};
-            let total: usize = placed.iter().map(|(t, ..)| t.width() + PAD).sum::<usize>() + GAP * (placed.len() - 1);
-            let mut ux = right_x.saturating_sub(total as u16 + 1);
-            let start = ux;
-            for (i, (text, stale, style)) in placed.iter().enumerate() {
-                if i > 0 {
-                    put(f, &mut ux, &" ".repeat(GAP), Style::new().bg(t.surface));
-                }
-                let style = if *stale {
-                    style.add_modifier(Modifier::DIM)
-                } else {
-                    *style
-                };
-                put(f, &mut ux, &format!(" {text} "), style);
-            }
-            self.hits
-                .tabs
-                .push((Rect::new(start, bar.y, ux - start, 1), TabHit::Usage));
-        }
-
-        // Right-aligned in what the tabs left: the message, cut to fit.
-        let room = bar.right().saturating_sub(x);
-        let right_w = right_w.min(room);
-        let mut rx = bar.right().saturating_sub(right_w).max(x);
-        let fit = bar.right().saturating_sub(rx) as usize;
-        if !right.is_empty() {
-            let mut text = format!(" {right} ");
-            if text.width() > fit && fit > 1 {
-                text = text.chars().take(fit - 1).collect::<String>() + "…";
-            }
-            put(f, &mut rx, &text, Style::new().fg(t.muted).bg(t.surface));
-        }
+            .collect()
     }
 
     /// What the mode badge says, and its colour.
