@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-02
+
 ### Fixed
 
 - Pasting an image: its path is quoted whenever it holds anything but plainly safe characters, so a filename with `;`, `|`, `&`, `{}`, `*` and the like stays one argument instead of running as shell syntax once you submit the line.
