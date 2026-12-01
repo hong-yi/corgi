@@ -111,6 +111,26 @@ impl Steady {
     }
 }
 
+/// Which of a workspace's agent panes names it: where you left off. That's the active window's
+/// focused pane if it runs an agent, else the pane focused before it (you stepped into a shell
+/// or an editor beside the agent), else the agent whose state changed last, else the first.
+/// `agents` are the workspace's agent panes in the order they were made, each with when its
+/// state last changed, if that's been seen.
+pub fn task_pane<'a>(
+    focus: Option<&str>,
+    last: Option<&str>,
+    agents: &[(&'a str, Option<std::time::Instant>)],
+) -> Option<&'a str> {
+    let find = |p: Option<&str>| p.and_then(|p| agents.iter().find(|(a, _)| *a == p).map(|(a, _)| *a));
+    find(focus).or_else(|| find(last)).or_else(|| {
+        agents
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, (_, seen))| (*seen, std::cmp::Reverse(*i)))
+            .map(|(_, (a, _))| *a)
+    })
+}
+
 /// The shell line that renames a worktree's branch `old` to `new`, in `folder` (any folder
 /// of it), unless it has been pushed (it has an upstream) or `new` is taken: then it fails,
 /// saying why.
@@ -301,6 +321,29 @@ mod tests {
         assert_eq!(st.name(s(30)), Some("fix-login"));
         st.see(Some("add-tests".into()), s(30));
         assert_eq!(st.name(s(35)), Some("add-tests"));
+    }
+
+    /// The task comes from where you left off: the focused agent, else the one focused before,
+    /// else the one active last, else the first made.
+    #[test]
+    fn task_pane_follows_where_you_left_off() {
+        let t0 = std::time::Instant::now();
+        let s = |n| Some(t0 + std::time::Duration::from_secs(n));
+        let agents = [("t1", s(30)), ("t2", s(10)), ("t3", None)];
+        // The focused pane runs an agent: it, however long ago it changed.
+        assert_eq!(task_pane(Some("t2"), Some("t1"), &agents), Some("t2"));
+        assert_eq!(task_pane(Some("t3"), None, &agents), Some("t3"));
+        // A shell is focused: the agent focused before it.
+        assert_eq!(task_pane(Some("t9"), Some("t2"), &agents), Some("t2"));
+        // Neither runs an agent: the one whose state changed last.
+        assert_eq!(task_pane(Some("t9"), Some("t8"), &agents), Some("t1"));
+        assert_eq!(task_pane(None, None, &agents), Some("t1"));
+        // None seen changing: the first made.
+        let quiet = [("t4", None), ("t5", None)];
+        assert_eq!(task_pane(None, None, &quiet), Some("t4"));
+        // Equal times: the first made.
+        assert_eq!(task_pane(None, None, &[("t6", s(5)), ("t7", s(5))]), Some("t6"));
+        assert_eq!(task_pane(Some("t1"), None, &[]), None);
     }
 
     #[test]

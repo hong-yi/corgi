@@ -2073,6 +2073,90 @@ fn worktrees_listed_opened_grouped_and_removed() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+/// A worktree workspace is named after the task of the agent where you left off (the focused
+/// one), not the first agent started in it.
+#[test]
+fn worktree_task_follows_the_focused_agent() {
+    let Some(core) = Core::start("tf") else { return };
+    if Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let repo = core.dir.join("repo");
+    let tree = core.dir.join("trees/feat");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success(),
+            "{args:?}"
+        )
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&[
+        "-c",
+        "user.email=h@example.invalid",
+        "-c",
+        "user.name=h",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    ]);
+    git(&["worktree", "add", "-q", "-b", "feat", tree.to_str().unwrap()]);
+    core.config("[panes]\ntitle = \"off\"\n[worktrees]\noffer_branch_rename = false\n");
+    let mut h = Corgi::spawn_at(&core, &tree, &[]);
+    h.wait_for("Workspaces", 10);
+    h.wait_for("$", 10);
+    // A stand-in agent: a terminal title for its task, and a status that makes it an agent.
+    let agent = |h: &mut Corgi, app: &str, task: &str| {
+        h.typ(&format!(
+            "sh -c 'printf \"\\033]2;{task}\\007\\033]7501;state=idle:app={app}\\033\\\\\"; sleep 600'\r"
+        ));
+    };
+    let sidebar = |h: &Corgi| {
+        h.screen()
+            .iter()
+            .map(|l| l.chars().take(30).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // The name takes a few seconds to settle (`worktree::STEADY`).
+    let until = |h: &Corgi, want: &str, gone: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let s = sidebar(h);
+            if s.contains(want) && !s.contains(gone) {
+                return;
+            }
+            assert!(Instant::now() < end, "want {want:?}, not {gone:?}:\n{s}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    agent(&mut h, "agent-a", "Fix login");
+    until(&h, "fix-login", "add-tests");
+    // A second agent split off and focused: the workspace follows it.
+    h.typ("\x02%");
+    // Time for its shell to start: the first pane's prompt is on screen already.
+    std::thread::sleep(Duration::from_millis(1000));
+    agent(&mut h, "agent-b", "Add tests");
+    until(&h, "add-tests", "fix-login");
+    // Back to the first: its task again.
+    h.typ("\x02\x1b[D");
+    until(&h, "fix-login", "add-tests");
+    h.typ("\x03");
+    h.typ("\x02\x1b[C");
+    std::thread::sleep(Duration::from_millis(300));
+    h.typ("\x03");
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
 #[test]
 fn workspace_names_follow_its_first_pane() {
     let Some(core) = Core::start("fl") else { return };
