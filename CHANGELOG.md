@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Fixed
+
+- A worktree workspace with several agents is named after the agent where you left off (the focused pane's, else the one focused before it, else the one active last) instead of always the first agent started in it, which kept an old or finished task's title.
+
 ## [0.1.6] - 2026-12-02
 
 ### Fixed

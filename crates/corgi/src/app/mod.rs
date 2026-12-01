@@ -1074,6 +1074,10 @@ impl App {
                 self.toasts.dismiss_pane(f);
             }
         }
+        // Focus may have moved to another agent: the workspace's task follows it.
+        if let Some((ws, _)) = self.active() {
+            self.note_task(&ws);
+        }
         if !self.early.is_empty() && !rects.is_empty() {
             for k in std::mem::take(&mut self.early) {
                 self.key(k);
@@ -1328,27 +1332,38 @@ impl App {
             .copied()
     }
 
-    /// What a workspace's agent says it's doing, as a name: the first pane with an agent (in the
-    /// tree's order), its status title, else its terminal title. A title that's only the
-    /// agent's own name (`Claude Code`) says nothing.
+    /// What a workspace's agent says it's doing, as a name: the agent where you left off
+    /// (`worktree::task_pane`), its status title, else its terminal title. A title that's only
+    /// the agent's own name (`Claude Code`) says nothing.
     fn note_task(&mut self, ws: &str) {
         let Some(s) = self.doc.workspace(ws) else { return };
-        let name = s
+        let agents: Vec<(&str, Option<Instant>)> = s
             .windows
             .iter()
             .flat_map(|w| crate::tree::made_order(w.root.panes()))
-            .filter_map(|p| self.terminals.get(p))
-            .find(|t| crate::status::agent(t).is_some())
-            .and_then(|t| {
-                let title = t
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.title.clone())
-                    .or_else(|| t.title.clone())?;
-                let name = crate::worktree::task_name(&title)?;
-                let own = [crate::status::agent_name(t), "claude code".into()];
-                (!own.iter().any(|o| crate::worktree::slug(o) == name)).then_some(name)
-            });
+            .filter(|p| {
+                self.terminals
+                    .get(*p)
+                    .is_some_and(|t| crate::status::agent(t).is_some())
+            })
+            .map(|p| (p.as_str(), self.activity.get(p).copied()))
+            .collect();
+        let win = s.active_window();
+        let pane = crate::worktree::task_pane(
+            win.map(|w| w.focus.as_str()),
+            win.and_then(|w| w.last.as_deref()),
+            &agents,
+        );
+        let name = pane.and_then(|p| self.terminals.get(p)).and_then(|t| {
+            let title = t
+                .status
+                .as_ref()
+                .and_then(|s| s.title.clone())
+                .or_else(|| t.title.clone())?;
+            let name = crate::worktree::task_name(&title)?;
+            let own = [crate::status::agent_name(t), "claude code".into()];
+            (!own.iter().any(|o| crate::worktree::slug(o) == name)).then_some(name)
+        });
         self.tasks.entry(ws.to_string()).or_default().see(name, Instant::now());
     }
 

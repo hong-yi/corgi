@@ -60,7 +60,9 @@ In a linked git worktree, the name is the repository's, then what the worktree i
 1. what its agent is doing, from the title the agent sets (Claude Code's `✳ Fix login redirect`
    gives `corgi-fix-login-redirect`). It's lowercased, with anything but letters and digits made
    `-`, and at most 32 characters. A title is taken once it has stayed the same for 5 seconds, and
-   stays when the agent clears it;
+   stays when the agent clears it. With several agents in the workspace, it's the one where you
+   left off: the focused pane's agent, else the agent in the pane focused before it, else the
+   agent whose state changed last;
 2. else its branch (`feat/login` gives `corgi-feat-login`), a generated one trimmed
    (`worktree/brave-river-1a2b` gives `corgi-brave-river`);
 3. else its folder.
