@@ -5,6 +5,11 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Fixed
+
+- Pasting an image: its path is quoted whenever it holds anything but plainly safe characters, so a filename with `;`, `|`, `&`, `{}`, `*` and the like stays one argument instead of running as shell syntax once you submit the line.
+- Two clients saving the same view file (or a layout backup) at once no longer clash: each save writes its own temporary file, so the file is never left half-written and a save no longer fails on a missing temporary file.
+
 ## [0.1.5] - 2026-11-29
 
 ### Changed
