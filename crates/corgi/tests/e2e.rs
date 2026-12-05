@@ -802,8 +802,8 @@ fn an_agent_leaves_the_sidebar_when_it_clears_or_exits() {
     let listed = |h: &Corgi, name: &str| sidebar(h).iter().any(|l| l.contains(name));
     let wait_listed = |h: &Corgi, name: &str, want: bool| {
         let end = Instant::now() + Duration::from_secs(10);
-        // The agents' half stays; with none left it says so.
-        while listed(h, name) != want || (!want && !listed(h, "no agents running")) {
+        // With none left, the agents' box goes and the tree has the whole sidebar.
+        while listed(h, name) != want || (!want && listed(h, "│ Agents")) {
             assert!(
                 Instant::now() < end,
                 "{name} listed={}:\n{}",
@@ -817,7 +817,7 @@ fn an_agent_leaves_the_sidebar_when_it_clears_or_exits() {
     // status on the way out, as Claude Code does.
     h.typ("sh -c 'printf \"\\033]7501;state=working:app=agent-one\\033\\\\\"; sleep 1; printf \"\\033]7501;state=clear\\033\\\\\"; sleep 600'\r");
     wait_listed(&h, "agent-one", true);
-    // In the sidebar's bottom half, its own box, under the tree's.
+    // In the sidebar's bottom part, its own box, under the tree's, as tall as it needs.
     let s = sidebar(&h);
     // (Its window in the tree goes by it too: look for its row in the agents' box.)
     let title = s.iter().position(|l| l.contains("│ Agents")).unwrap();

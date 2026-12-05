@@ -13,6 +13,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 use unicode_width::UnicodeWidthStr;
 
+/// The most cells a tab's name takes; an agent's summary of what it's doing can run long.
+const TAB_NAME: u16 = 24;
+
 /// What a click on the status line lands on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hit {
@@ -112,7 +115,14 @@ impl View<'_> {
                 muted
             }
         };
-        let label = |tab: &Tab| format!(" {}:{}{}", tab.number, tab.name, tab.flag);
+        let label = |tab: &Tab| {
+            format!(
+                " {}:{}{}",
+                tab.number,
+                crate::pane_title::truncate(&tab.name, TAB_NAME),
+                tab.flag
+            )
+        };
         let widths: Vec<u16> = tabs
             .iter()
             .map(|tab| label(tab).width() as u16 + 1 + tab.dot.as_ref().map_or(0, |(g, _)| g.width() as u16 + 1))
@@ -244,6 +254,17 @@ mod tests {
         // Each tab's hit covers its label and the space after it.
         assert_eq!(hits[0].0, Rect::new(9, 0, 8, 1));
         assert_eq!(hits[1].0, Rect::new(17, 0, 7, 1));
+    }
+
+    #[test]
+    fn a_long_tab_name_is_cut() {
+        let t = theme();
+        let tabs = [
+            tab(0, "Refactoring the parser to handle nested blocks", true),
+            tab(1, "vim", false),
+        ];
+        let (text, _) = draw(view(&t, Some(&tabs)), 60);
+        assert_eq!(text.trim_end(), " 0:Refactoring the parser …*  1:vim  +");
     }
 
     #[test]

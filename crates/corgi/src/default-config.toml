@@ -132,13 +132,16 @@ width = 26
 workspace_row = "{state} {workspace} {home} {branch}"
 window_row = "{state} {window} {panes}"
 pane_row = "{state} {summary}"
-agent_row = "{state} {agent} {workspace}:{window}"
+# An agent's row: what it's doing ({summary}, as on its pane's row), then its
+# workspace, muted. {agent} {window} {pane} {title} {label:KEY} work here too.
+agent_row = "{state} {summary} {workspace}"
 # "grouped" (workspace order) or "priority" (blocked, done, working, idle).
 agent_sort = "grouped"
 # Where the agents go: "split" (the sidebar in two: the tree on top, the agents
 # in the bottom part) or "below" (straight after the tree).
 agents = "split"
-# With "split": the agents' share of the sidebar's height, in percent (20-80).
+# With "split": the most of the sidebar's height the agents take, in percent
+# (20-80). Their box is only as tall as they need, and not there without any.
 agents_height = 50
 
 [usage]

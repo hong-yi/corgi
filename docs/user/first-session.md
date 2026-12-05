@@ -17,7 +17,7 @@ corgi runs `hc connect` to reach herdr-core. If core isn't running, `hc connect`
 
 The first time, there is no layout yet. corgi makes a workspace for the current folder and starts your shell in it, in one pane. The screen has three parts:
 
-- **The sidebar**, on the left. The top box, "Workspaces", lists your workspaces with their git branch. The bottom box, "Agents", lists every agent corgi knows about. It says "no agents running" for now.
+- **The sidebar**, on the left. The box, "Workspaces", lists your workspaces with their git branch. Once an agent runs, a second box, "Agents", appears under it, listing every agent with what it's doing.
 - **The pane**, in its own box. The row at its top (the breadcrumbs) shows the folder, for example `~ › src › myproject`.
 - **The tab bar**, at the bottom. It starts with the mode badge, `NORMAL`, then the window list (`0:zsh*`, where `*` marks the current window), then a `+` button. Usage segments, such as agent counts, appear on the right when they have something to show.
 

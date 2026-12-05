@@ -486,7 +486,8 @@ impl App {
                 };
                 status_line::Tab {
                     number: i + base,
-                    name: w.name.clone().unwrap_or_else(|| self.pane_name(&w.focus)),
+                    // As the tree names it: an agent's summary of what it's doing, else what runs.
+                    name: w.name.clone().unwrap_or_else(|| self.pane_summary(&w.focus)),
                     flag,
                     active,
                     dot: self.window_state(w).map(|a| {
