@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-06
+
 ### Changed
 
 - Sidebar: the agents' box lists only the agents that need you, waiting for you or finished and not yet seen, under "Needs you"; one you've looked at leaves it, and working agents show in the tree only. `sidebar.agents_show = "all"` brings back the full list, under "Agents".
