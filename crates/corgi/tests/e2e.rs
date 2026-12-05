@@ -602,7 +602,17 @@ fn sidebar_toggle_and_config_reload() {
     // C-b w: the chooser, at the current window. Centred on the whole window like every
     // dialog. Typing filters; Enter goes there.
     h.typ("\x02w");
-    let s = h.wait_for("type to filter", 5);
+    // The whole frame, not just its first rows: the tab bar below is redrawn last.
+    let end = Instant::now() + Duration::from_secs(5);
+    let s = loop {
+        let s = h.screen();
+        let badge = tab_row(&s).is_some_and(|i| s[i].contains(" CHOOSE "));
+        if badge && s.iter().any(|l| l.contains("type to filter")) {
+            break s;
+        }
+        assert!(Instant::now() < end, "chooser and its badge:\n{}", s.join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let top = s.iter().position(|l| l.contains("┌ choose")).unwrap();
     let left = s[top].chars().position(|c| c == '┌').unwrap();
     let right = s[top].chars().position(|c| c == '┐').unwrap();
