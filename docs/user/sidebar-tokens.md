@@ -11,7 +11,7 @@ Set in `[sidebar]` (see [configuration](configuration.md#sidebar)). The tree cho
 | `workspace_row` | A workspace in the tree. | `"{state} {workspace} {home} {branch}"` |
 | `window_row` | A window in the tree. | `"{state} {window} {panes}"` |
 | `pane_row` | A pane in the tree (windows with more than one pane, unfolded). | `"{state} {summary}"` |
-| `agent_row` | A row in the agents list. | `"{state} {agent} {workspace}:{window}"` |
+| `agent_row` | A row in the agents list. | `"{state} {summary} {workspace}"` |
 
 Machine rows (once you have other machines) have no template: they show the line's state, the machine's name and what's wrong with it. Repository headings have none either: they show the repository's (or folder's) name, and how many of its agents wait for you (`● 2`); folded, the state rolled up from under it.
 
@@ -19,12 +19,12 @@ Machine rows (once you have other machines) have no template: they show the line
 
 | Token | Becomes | `workspace_row` | `window_row` | `pane_row` | `agent_row` |
 |---|---|---|---|---|---|
-| `{state}` | The status glyph in its colour (rolled up: the most urgent below it), per `ui.indicators`. Nothing when there's no agent. | yes | yes | yes | yes |
-| `{workspace}` | The workspace's name: yours, else the checkout's or folder's name. | yes | yes | yes | yes |
+| `{state}` | The status glyph in its colour (rolled up: the most urgent below it), per `ui.indicators`. Nothing when there's no agent, and nothing on an unfolded workspace or window, whose rows below show it instead. | yes | yes | yes | yes |
+| `{workspace}` | The workspace's name: yours, else the checkout's or folder's name. Drawn muted in `agent_row`. | yes | yes | yes | yes |
 | `{branch}` | The git branch of the workspace's folder. Drawn muted. Left out when the row already goes by it (`main`, `brave-river`). | yes | | | |
 | `{home}` | `⌂`, muted, for a workspace in its repository's own checkout (not a worktree); nothing otherwise. | yes | | | |
 | `{machine}` | The workspace's machine; nothing on this machine. | yes | yes | yes | |
-| `{window}` | `index:name` (`0:zsh`). An unnamed window goes by its focused pane's `{summary}`, except on a split window's own row in the tree, which is just its index (`1`), since its panes' rows say what each is doing. | | yes | yes | yes |
+| `{window}` | `index:name` (`0:zsh`). An unnamed window goes by its pane's `{summary}`; an unnamed split window is just its index (`1`), since its panes' rows say what each is doing. | | yes | yes | yes |
 | `{panes}` | A split window's shape and pane count, muted: `◫3` (side by side), `⊟2` (stacked), `⊞4` (both), with ` Z` while a pane is zoomed. Nothing for a one-pane window. | | yes | | |
 | `{pane_count}` | A split window's pane count (`3`). Nothing for a one-pane window. | | yes | | |
 | `{pane}` | The pane's terminal address (`t7`, `vps/t7`). | | | yes | yes |
@@ -55,4 +55,4 @@ agent_row = "{state} {summary} · {label:role}"
 
 `select-agent N` and `next-agent` always use the tree's order, whatever `agent_sort` says.
 
-Agents that don't fit become "+N more"; with none, the list says "no agents running". The status states are explained in [agent status](agent-status.md).
+With `agents = "split"`, the agents' box is only as tall as its agents need, up to `agents_height`, and isn't there while no agent is running. Agents that don't fit become "+N more". The status states are explained in [agent status](agent-status.md).

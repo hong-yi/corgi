@@ -164,6 +164,9 @@ pub fn tree_line(
 ) -> (Vec<Span<'static>>, Option<u16>) {
     let indent = Span::styled(guide.to_string(), Style::new().fg(t.muted));
     let col = guide.chars().count() as u16;
+    // An open row's children say how each is doing, so its own (rolled-up) state would only
+    // repeat theirs: the state shows once on the way down, on the deepest row that's shown.
+    let state = if row.foldable && row.open { None } else { row.state };
     let arrow = if row.foldable {
         if row.open { "▾" } else { "▸" }
     } else if guide.is_empty() {
@@ -194,7 +197,7 @@ pub fn tree_line(
                     spans.push(Span::styled(name, Style::new().add_modifier(Modifier::BOLD)));
                 }
             }
-            if let Some(g) = glyph(row.state, ind, t) {
+            if let Some(g) = glyph(state, ind, t) {
                 spans.push(Span::raw(" "));
                 spans.push(g);
             }
@@ -214,9 +217,7 @@ pub fn tree_line(
                 spans.push(Span::raw(" "));
                 spans.push(g);
                 spans.push(Span::styled(format!(" {}", row.waiting), Style::new().fg(t.muted)));
-            } else if !row.open
-                && let Some(g) = glyph(row.state, ind, t)
-            {
+            } else if let Some(g) = glyph(state, ind, t) {
                 // Folded: what's under it, rolled up.
                 spans.push(Span::raw(" "));
                 spans.push(g);
@@ -253,7 +254,7 @@ pub fn tree_line(
         k => k.strip_prefix("label:").and_then(|l| row.labels.get(l).cloned()),
     };
     let mut spans = vec![indent, Span::styled(arrow, Style::new().fg(t.muted)), Span::raw(" ")];
-    let mut body = expand(template, glyph(row.state, ind, t), &get);
+    let mut body = expand(template, glyph(state, ind, t), &get);
     // The branch and the home mark read as secondary.
     if matches!(row.target, Some(Target::Workspace(_))) {
         if let Some(b) = &branch {
@@ -307,11 +308,20 @@ impl View<'_> {
         let boxed = self.boxed && area.width >= 3 && area.height >= 3;
 
         // `agents = "split"`: the tree on top, the agents in the bottom part, each in its own
-        // box. Too short for two: the agents follow the tree, as with `"below"`.
-        let split = self.config.agents == AgentsPlace::Split && area.height >= 10;
+        // box. Too short for two: the agents follow the tree, as with `"below"`. The bottom part
+        // is only as tall as its agents need, up to `agents_height`, and isn't there without any.
+        let in_row = self.config.header == crate::config::SidebarHeader::Row;
+        let split = self.config.agents == AgentsPlace::Split && area.height >= 10 && !self.agents.is_empty();
         let (top, bottom) = if split {
-            let h = (area.height as u32 * self.config.agents_height as u32 / 100) as u16;
-            let h = h.clamp(4, area.height - 4);
+            let chrome = match (boxed, self.collapsed) {
+                (true, false) if in_row => 4,
+                (true, _) => 2,
+                (false, false) => 1,
+                (false, true) => 0,
+            };
+            let need = (self.agents.len() as u16).saturating_add(chrome);
+            let cap = (area.height as u32 * self.config.agents_height as u32 / 100) as u16;
+            let h = need.min(cap.clamp(4, area.height - 4));
             (
                 Rect::new(area.x, area.y, area.width, area.height - h),
                 Some(Rect::new(area.x, area.bottom() - h, area.width, h)),
@@ -320,7 +330,6 @@ impl View<'_> {
             (area, None)
         };
         // A section's box (or, unboxed, the line on its right edge); returns what's inside.
-        let in_row = self.config.header == crate::config::SidebarHeader::Row;
         let frame = |buf: &mut Buffer, r: Rect, name: &str| -> Rect {
             if boxed {
                 let title = if self.collapsed || in_row {
@@ -461,9 +470,6 @@ impl View<'_> {
                 if !self.collapsed && !boxed {
                     put(buf, a, &mut y, vec![Span::raw("Agents")], header, None, None);
                 }
-                if agents.is_empty() && !self.collapsed {
-                    put(buf, a, &mut y, vec![Span::raw("no agents running")], muted, None, None);
-                }
                 a
             }
             // Below the tree.
@@ -535,7 +541,12 @@ impl View<'_> {
                     "title" => r.title.clone(),
                     k => k.strip_prefix("label:").and_then(|l| r.labels.get(l).cloned()),
                 };
-                expand(&self.config.agent_row, glyph(r.state, self.indicators, t), &get)
+                // Where it is reads as secondary to what it's doing.
+                let mut body = expand(&self.config.agent_row, glyph(r.state, self.indicators, t), &get);
+                if !r.workspace.is_empty() {
+                    mute(&mut body, &r.workspace, t);
+                }
+                body
             };
             let target = a.target();
             let style = if self.agent_cursor.as_ref() == Some(&target) {
@@ -790,6 +801,7 @@ mod tests {
             pane: "t3".into(),
             row: Row {
                 agent: "claude".into(),
+                summary: "Fix login".into(),
                 workspace: "kelpie".into(),
                 window: "0:edit".into(),
                 state: Some(Agent::Working),
@@ -817,8 +829,9 @@ mod tests {
         };
         let hits = view.render(area, &mut buf);
         assert_eq!(text(&buf, 0), " Workspaces                │");
-        assert_eq!(text(&buf, 1), " ▾ ● kelpie main           │");
-        assert_eq!(text(&buf, 2), " └─▾ ● 0:edit              │");
+        // Open: their state shows on the rows below them, once, not on each level.
+        assert_eq!(text(&buf, 1), " ▾ kelpie main             │");
+        assert_eq!(text(&buf, 2), " └─▾ 0:edit                │");
         assert_eq!(
             text(&buf, 3),
             "   └── ● Fix login         │",
@@ -826,7 +839,13 @@ mod tests {
         );
         assert_eq!(text(&buf, 4), " ▸ api                     │");
         assert_eq!(text(&buf, 6), " Agents                    │");
-        assert_eq!(text(&buf, 7), " ● claude kelpie:0:edit    │");
+        assert_eq!(
+            text(&buf, 7),
+            " ● Fix login kelpie        │",
+            "what it's doing, then where"
+        );
+        let at = text(&buf, 7).find("kelpie").unwrap() as u16;
+        assert_eq!(buf[(at, 7)].fg, theme.muted, "the workspace is muted");
         // Clicking the arrow folds; anywhere else on the row goes there.
         assert_eq!(
             hits[0],
@@ -948,6 +967,7 @@ mod tests {
             pane: "t1".into(),
             row: Row {
                 agent: "claude".into(),
+                summary: "Done it".into(),
                 workspace: "kelpie".into(),
                 window: "0:edit".into(),
                 state: Some(Agent::Done),
@@ -978,7 +998,7 @@ mod tests {
         assert_eq!(text(&buf, 0), "┌ Workspaces ──────────┐");
         assert_eq!(text(&buf, 1), "│ ▸ kelpie             │");
         assert_eq!(text(&buf, 3), "├─ Agents ─────────────┤");
-        assert_eq!(text(&buf, 4), "│ ● claude kelpie:0:edi│");
+        assert_eq!(text(&buf, 4), "│ ● Done it kelpie     │");
         assert_eq!(text(&buf, 6), "└──────────────────────┘");
         assert_eq!(
             hits[1],
@@ -994,6 +1014,7 @@ mod tests {
             pane: pane.into(),
             row: Row {
                 agent: name.into(),
+                summary: name.into(),
                 workspace: "kelpie".into(),
                 window: "0:edit".into(),
                 state: Some(Agent::Working),
@@ -1038,30 +1059,35 @@ mod tests {
     }
 
     #[test]
-    fn split_sidebar_puts_agents_in_the_bottom_half() {
+    fn split_sidebar_puts_agents_in_a_bottom_box_sized_to_fit() {
         let tree = [ws("s1", "kelpie", false, true), ws("s2", "api", false, false)];
         let agents = [agent("t1", "claude", 0), agent("t2", "codex", 1)];
         let (s, hits) = render_split(&tree, &agents, true, 20);
         assert_eq!(s[0], "┌ Workspaces ──────────┐");
         assert_eq!(s[1], "│ ▸ kelpie             │");
-        assert_eq!(s[9], "└──────────────────────┘", "top box: the upper half");
-        assert_eq!(s[10], "┌ Agents ──────────────┐");
-        assert_eq!(s[11], "│ ● claude kelpie:0:edi│");
-        assert_eq!(s[12], "│ ● codex kelpie:0:edit│");
+        assert_eq!(
+            s[15], "└──────────────────────┘",
+            "the tree takes what the agents don't need"
+        );
+        assert_eq!(s[16], "┌ Agents ──────────────┐");
+        assert_eq!(s[17], "│ ● claude kelpie      │");
+        assert_eq!(s[18], "│ ● codex kelpie       │");
         assert_eq!(s[19], "└──────────────────────┘");
         assert!(
             hits.iter()
-                .any(|(r, h)| r.y == 12 && matches!(h, Hit::Go(Target::Pane { pane, .. }) if pane == "t2"))
+                .any(|(r, h)| r.y == 18 && matches!(h, Hit::Go(Target::Pane { pane, .. }) if pane == "t2"))
         );
 
-        // No agents: the bottom box says so.
+        // No agents: no bottom box, the tree has it all.
         let (s, _) = render_split(&tree, &[], true, 20);
-        assert_eq!(s[11], "│ no agents running    │");
+        assert_eq!(s[19], "└──────────────────────┘");
+        assert!(!s.iter().any(|l| l.contains("Agents")), "{s:#?}");
         // Unboxed: headers instead of boxes.
         let (s, _) = render_split(&tree, &agents, false, 20);
         assert_eq!(s[0], " Workspaces            │");
-        assert_eq!(s[10], " Agents                │");
-        assert_eq!(s[11], " ● claude kelpie:0:edit│");
+        assert_eq!(s[17], " Agents                │");
+        assert_eq!(s[18], " ● claude kelpie       │");
+        assert_eq!(s[19], " ● codex kelpie        │");
     }
 
     #[test]
@@ -1116,10 +1142,11 @@ mod tests {
             "a line under the name, joined to the box"
         );
         assert_eq!(s[3], "│ ▸ kelpie             │");
-        assert_eq!(s[10], "┌──────────────────────┐");
-        assert_eq!(s[11], "│ Agents               │");
-        assert_eq!(s[12], "├──────────────────────┤");
-        assert_eq!(s[13], "│ ● claude kelpie:0:edi│");
+        assert_eq!(s[15], "┌──────────────────────┐");
+        assert_eq!(s[16], "│ Agents               │");
+        assert_eq!(s[17], "├──────────────────────┤");
+        assert_eq!(s[18], "│ ● claude kelpie      │");
+        assert_eq!(s[19], "└──────────────────────┘");
         assert!(
             hits.iter()
                 .any(|(r, h)| r.y == 3 && *h == Hit::Go(Target::Workspace("s1".into()))),
@@ -1159,7 +1186,7 @@ mod tests {
                 "├──────────────────────┤",
                 "│ Agents               │",
                 "├──────────────────────┤",
-                "│ ● claude kelpie:0:edi│",
+                "│ ● claude kelpie      │",
             ],
             "{s:#?}"
         );

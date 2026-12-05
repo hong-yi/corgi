@@ -5,6 +5,17 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Changed
+
+- Sidebar: an agent's state shows once on the way down the tree, on the deepest row that's shown. An unfolded workspace or window no longer repeats its panes' dots; a folded one still rolls them up.
+- Sidebar: with `agents = "split"`, the agents' box is only as tall as its agents need (up to `agents_height`), and isn't there while no agent runs, so the tree gets the rest instead of half the sidebar.
+- Sidebar: an agent's row says what it's doing, then its workspace, muted. The default `agent_row` is now `"{state} {summary} {workspace}"`; set it to `"{state} {agent} {workspace}:{window}"` for the old rows.
+- Tab bar: an unnamed window's tab goes by what its agent says it's doing, as the tree does, instead of the program's name; long names are cut at 24 columns.
+
+### Fixed
+
+- Sidebar: an agent in an unnamed split window is listed with the window's number, not the name of whichever pane in it has focus (`web:1`, not `web:1:bash`). The same goes for the `{window}` token on pane rows.
+
 ## [0.1.7] - 2026-12-05
 
 ### Fixed

@@ -687,7 +687,7 @@ impl Default for Sidebar {
             workspace_row: "{state} {workspace} {home} {branch}".into(),
             window_row: "{state} {window} {panes}".into(),
             pane_row: "{state} {summary}".into(),
-            agent_row: "{state} {agent} {workspace}:{window}".into(),
+            agent_row: "{state} {summary} {workspace}".into(),
             agent_sort: AgentSort::Grouped,
             agents: AgentsPlace::Split,
             agents_height: 50,
