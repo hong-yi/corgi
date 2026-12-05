@@ -183,22 +183,47 @@ fn de<T: serde::de::DeserializeOwned>(data: &Value, key: &str) -> Option<T> {
     serde_json::from_value(data.get(key).cloned().unwrap_or(Value::Null)).ok()
 }
 
+/// The longest event line taken: as much as one frame can carry. A line can still span frames.
+pub(crate) const MAX_LINE: usize = crate::wire::MAX_PAYLOAD;
+
 /// Splits a byte stream into lines; events can be cut anywhere across frames.
 #[derive(Default)]
-pub(crate) struct Lines(Vec<u8>);
+pub(crate) struct Lines {
+    buf: Vec<u8>,
+    /// How much of `buf` is known to hold no newline, so each byte is looked at once.
+    scanned: usize,
+}
 
 impl Lines {
-    pub fn push(&mut self, bytes: &[u8], mut each: impl FnMut(&[u8])) {
-        self.0.extend_from_slice(bytes);
+    /// Feed `bytes`, calling `each` with every complete, non-empty line. Errs (and drops what
+    /// it held) when a line grows past `MAX_LINE`, finished or not.
+    pub fn push(&mut self, bytes: &[u8], mut each: impl FnMut(&[u8])) -> Result<(), usize> {
+        self.buf.extend_from_slice(bytes);
         let mut start = 0;
-        while let Some(i) = self.0[start..].iter().position(|&b| b == b'\n') {
-            let line = &self.0[start..start + i];
-            if !line.is_empty() {
-                each(line);
+        let mut from = self.scanned;
+        while let Some(i) = self.buf[from..].iter().position(|&b| b == b'\n') {
+            let end = from + i;
+            if end - start > MAX_LINE {
+                return Err(self.reset(end - start));
             }
-            start += i + 1;
+            if end > start {
+                each(&self.buf[start..end]);
+            }
+            start = end + 1;
+            from = start;
         }
-        self.0.drain(..start);
+        self.buf.drain(..start);
+        if self.buf.len() > MAX_LINE {
+            return Err(self.reset(self.buf.len()));
+        }
+        self.scanned = self.buf.len();
+        Ok(())
+    }
+
+    fn reset(&mut self, len: usize) -> usize {
+        self.buf = Vec::new();
+        self.scanned = 0;
+        len
     }
 }
 
@@ -314,13 +339,62 @@ mod tests {
         for cut in 0..text.len() {
             let mut got = Vec::new();
             let mut l = Lines::default();
-            l.push(&text[..cut], |x| got.push(x.to_vec()));
-            l.push(&text[cut..], |x| got.push(x.to_vec()));
+            l.push(&text[..cut], |x| got.push(x.to_vec())).unwrap();
+            l.push(&text[cut..], |x| got.push(x.to_vec())).unwrap();
             assert_eq!(
                 got,
                 vec![b"{\"a\":1}".to_vec(), b"{\"b\":2}".to_vec(), b"{\"c\":3}".to_vec()],
                 "cut {cut}"
             );
         }
+    }
+
+    #[test]
+    fn a_line_split_over_many_pushes_comes_out_whole() {
+        let mut l = Lines::default();
+        let mut got = Vec::new();
+        for _ in 0..1000 {
+            l.push(b"ab", |x| got.push(x.to_vec())).unwrap();
+        }
+        l.push(b"\nnext", |x| got.push(x.to_vec())).unwrap();
+        assert_eq!(got, vec![b"ab".repeat(1000)]);
+        assert_eq!(l.scanned, 4, "only the unfinished `next` is held");
+    }
+
+    #[test]
+    fn an_unfinished_line_past_the_limit_is_an_error() {
+        let mut l = Lines::default();
+        let chunk = vec![b'x'; MAX_LINE / 4];
+        for _ in 0..4 {
+            l.push(&chunk, |_| panic!("no line yet")).unwrap();
+        }
+        assert_eq!(l.push(b"x", |_| panic!("no line")), Err(MAX_LINE + 1));
+        assert!(l.buf.capacity() == 0, "what it held is let go");
+        // Afterwards it starts clean.
+        let mut got = Vec::new();
+        l.push(b"{}\n", |x| got.push(x.to_vec())).unwrap();
+        assert_eq!(got, vec![b"{}".to_vec()]);
+    }
+
+    #[test]
+    fn a_finished_line_past_the_limit_is_an_error_too() {
+        let mut l = Lines::default();
+        let mut got = Vec::new();
+        l.push(b"ok\n", |x| got.push(x.to_vec())).unwrap();
+        l.push(&vec![b'x'; MAX_LINE], |_| panic!("no line yet")).unwrap();
+        let mut big = vec![b'x'; 10];
+        big.push(b'\n');
+        assert_eq!(l.push(&big, |x| got.push(x.to_vec())), Err(MAX_LINE + 10));
+        assert_eq!(got, vec![b"ok".to_vec()]);
+    }
+
+    #[test]
+    fn a_line_of_exactly_the_limit_is_taken() {
+        let mut l = Lines::default();
+        let mut line = vec![b'x'; MAX_LINE];
+        line.push(b'\n');
+        let mut n = 0;
+        l.push(&line, |x| n = x.len()).unwrap();
+        assert_eq!(n, MAX_LINE);
     }
 }
