@@ -277,6 +277,17 @@ fn folder_of(key: &str) -> String {
     key.rsplit(crate::app::KEY_SEP).next().unwrap_or(key).to_string()
 }
 
+/// A window as the tree and the agents list name it: `index:name`. A split window's panes have
+/// rows of their own saying what each is doing, so unless you named it, it's just its number
+/// (with `{panes}`: `1 ◫3`), not whichever pane has focus.
+fn window_label(i: &Inputs, wi: usize, w: &crate::model::Window) -> String {
+    match &w.name {
+        Some(n) => format!("{}:{n}", wi + i.base),
+        None if w.root.panes().len() > 1 => (wi + i.base).to_string(),
+        None => format!("{}:{}", wi + i.base, (i.name)(&w.focus)),
+    }
+}
+
 /// A pane's row (its depth and whether it's where you are aside).
 fn pane_row(
     i: &Inputs,
@@ -320,12 +331,7 @@ pub fn agents(i: &Inputs) -> Vec<Row> {
                 if i.terminals.get(p).and_then(status::agent).is_none() {
                     continue;
                 }
-                let window = format!(
-                    "{}:{}",
-                    wi + i.base,
-                    w.name.clone().unwrap_or_else(|| (i.name)(&w.focus))
-                );
-                out.push(pane_row(i, s, w, label, &window, p));
+                out.push(pane_row(i, s, w, label, &window_label(i, wi, w), p));
             }
         }
     }
@@ -455,11 +461,7 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
     let mut ws_terms = Vec::new();
     let mut windows = Vec::new();
     for (wi, w) in s.windows.iter().enumerate() {
-        let window = format!(
-            "{}:{}",
-            wi + i.base,
-            w.name.clone().unwrap_or_else(|| (i.name)(&w.focus))
-        );
+        let window = window_label(i, wi, w);
         let win_current = ws_current && w.id == i.current.1;
         let mut panes = Vec::new();
         let mut win_terms = Vec::new();
@@ -489,13 +491,7 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
                 state: status::rollup(win_terms),
                 workspace: label.clone(),
                 machine: s.machine.clone(),
-                // A split window's panes have rows of their own saying what each is doing,
-                // so unless you named it, it's just its number (and `{panes}`: `1 ◫3`), not
-                // whichever pane has focus.
-                window: match &w.name {
-                    None if panes.len() > 1 => (wi + i.base).to_string(),
-                    _ => window,
-                },
+                window,
                 panes: panes.len(),
                 shape: w.root.shape(),
                 zoomed: w.zoomed && panes.len() > 1,
@@ -828,6 +824,9 @@ mod tests {
         let a = with_worktree(agents);
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].workspace, "corgi", "the whole name");
+        // t2 shares w1 with t1, which isn't an agent: the window is named by its number, not by
+        // whichever of its panes has focus.
+        assert_eq!(a[0].window, "0");
     }
 
     #[test]
