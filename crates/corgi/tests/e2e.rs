@@ -543,14 +543,12 @@ fn sidebar_toggle_and_config_reload() {
     let end = Instant::now() + Duration::from_secs(10);
     let s = loop {
         let s = h.screen();
-        // The box's name on a row of its own, a line under it (`sidebar.header = "row"`).
-        if s[0].starts_with("┌──")
-            && s[1].starts_with("│ Workspaces")
-            && s[2].starts_with("├──")
+        // The box's name in its top border (`sidebar.header = "border"`).
+        if s[0].starts_with("┌ Workspaces ──")
             // Its folder's heading, the workspace under it, its window.
-            && s[3].starts_with("│ ▾ c")
-            && s[4].contains("▾ c")
-            && s[5].contains("0:")
+            && s[1].starts_with("│ ▾ c")
+            && s[2].contains("▾ c")
+            && s[3].contains("0:")
             && tab_row(&s).is_some()
         {
             break s;
@@ -592,7 +590,7 @@ fn sidebar_toggle_and_config_reload() {
     h.wait_for(" 1:", 10);
     h.typ("\x02%");
     let end = Instant::now() + Duration::from_secs(10);
-    while !(h.screen()[6].contains("▾ 1 ◫2")) {
+    while !(h.screen()[4].contains("▾ 1 ◫2")) {
         assert!(Instant::now() < end, "window rows:\n{}", h.screen()[..8].join("\n"));
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -651,7 +649,7 @@ fn sidebar_toggle_and_config_reload() {
     h.typ("\x1b");
     h.typ("\x1b");
     let end = Instant::now() + Duration::from_secs(5);
-    while h.screen()[5].contains("0:") || !h.screen()[4].contains("▸ c") {
+    while h.screen()[3].contains("0:") || !h.screen()[2].contains("▸ c") {
         assert!(Instant::now() < end, "not folded:\n{}", h.screen()[..7].join("\n"));
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -794,6 +792,8 @@ fn sidebar_focus_resize_by_keys_and_mouse() {
 #[test]
 fn an_agent_leaves_the_sidebar_when_it_clears_or_exits() {
     let Some(core) = Core::start("g") else { return };
+    // Every agent, working ones too (by default the list has only those that need you).
+    core.config("[sidebar]\nagents_show = \"all\"\n");
     let mut h = Corgi::spawn(&core);
     h.wait_for("Workspaces", 10);
     h.wait_for("$", 10);
@@ -803,7 +803,7 @@ fn an_agent_leaves_the_sidebar_when_it_clears_or_exits() {
     let wait_listed = |h: &Corgi, name: &str, want: bool| {
         let end = Instant::now() + Duration::from_secs(10);
         // With none left, the agents' box goes and the tree has the whole sidebar.
-        while listed(h, name) != want || (!want && listed(h, "│ Agents")) {
+        while listed(h, name) != want || (!want && listed(h, "┌ Agents")) {
             assert!(
                 Instant::now() < end,
                 "{name} listed={}:\n{}",
@@ -820,7 +820,7 @@ fn an_agent_leaves_the_sidebar_when_it_clears_or_exits() {
     // In the sidebar's bottom part, its own box, under the tree's, as tall as it needs.
     let s = sidebar(&h);
     // (Its window in the tree goes by it too: look for its row in the agents' box.)
-    let title = s.iter().position(|l| l.contains("│ Agents")).unwrap();
+    let title = s.iter().position(|l| l.contains("┌ Agents")).unwrap();
     let at = title + s[title..].iter().position(|l| l.contains("agent-one")).unwrap();
     assert!(
         title >= (ROWS as usize - 1) / 2 - 1 && at > title,
@@ -2104,9 +2104,9 @@ fn workspace_names_follow_its_first_pane() {
     let mut h = Corgi::spawn(&core);
     h.wait_for("Workspaces", 10);
     h.wait_for("$", 10);
-    // Under the sidebar's header row and its line: the folder's heading, then the workspace.
+    // Under the sidebar's top border (its name in it): the folder's heading, then the workspace.
     let row = |h: &Corgi| {
-        h.screen()[3..5]
+        h.screen()[1..3]
             .iter()
             .map(|l| l.chars().take(26).collect::<String>())
             .collect::<Vec<_>>()

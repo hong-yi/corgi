@@ -656,6 +656,20 @@ pub struct Sidebar {
     pub agents: AgentsPlace,
     /// With `agents = "split"`: how much of the sidebar's height they get, in percent.
     pub agents_height: u16,
+    /// Which agents the list shows: those that need you, or all of them.
+    pub agents_show: AgentsShow,
+    /// Draw rows that are only a shell at its prompt muted.
+    pub dim_idle_shells: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentsShow {
+    /// Waiting for you, or finished and not yet seen ("Needs you"). Working agents show in the
+    /// tree only.
+    Attention,
+    /// Every agent ("Agents").
+    All,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -681,7 +695,7 @@ impl Default for Sidebar {
         Sidebar {
             mode: SidebarMode::Show,
             style: SidebarStyle::Box,
-            header: SidebarHeader::Row,
+            header: SidebarHeader::Border,
             padding: 1,
             width: 26,
             workspace_row: "{state} {workspace} {home} {branch}".into(),
@@ -691,6 +705,8 @@ impl Default for Sidebar {
             agent_sort: AgentSort::Grouped,
             agents: AgentsPlace::Split,
             agents_height: 50,
+            agents_show: AgentsShow::Attention,
+            dim_idle_shells: true,
         }
     }
 }

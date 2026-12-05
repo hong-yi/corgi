@@ -5,6 +5,15 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Changed
+
+- Sidebar: the agents' box lists only the agents that need you, waiting for you or finished and not yet seen, under "Needs you"; one you've looked at leaves it, and working agents show in the tree only. `sidebar.agents_show = "all"` brings back the full list, under "Agents".
+- Sidebar: a pane or one-pane window that's only a shell at its prompt is drawn muted. `sidebar.dim_idle_shells = false` turns that off.
+- Sidebar: a workspace's branch shows on the current workspace's row only; the chooser (`C-b w`) still shows every branch.
+- Sidebar: each box's name is in its top border by default (`sidebar.header = "border"`), two rows fewer per box. `header = "row"` puts it back on a row of its own.
+- Keys: `C-b a` goes to the next agent that needs you, waiting or finished unseen, in the order "Needs you" lists them (`next-agent -n`, new); before, it skipped finished ones. `C-b A` still goes through finished ones only, and `next-agent -b` is still the waiting ones alone.
+- Tab bar: the agents segment (`1 waiting · 1 working`) is left out while the sidebar is shown in full, which already says how each agent is doing. It's back with the sidebar collapsed or hidden.
+
 ## [0.1.8] - 2026-12-06
 
 ### Changed

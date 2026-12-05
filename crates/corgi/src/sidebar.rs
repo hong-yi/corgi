@@ -34,6 +34,11 @@ impl AgentRow {
     }
 }
 
+/// Waiting for you, or finished and not yet seen: what `agents_show = "attention"` lists.
+pub fn needs_you(state: Option<Agent>) -> bool {
+    matches!(state, Some(Agent::Blocked | Agent::Done))
+}
+
 /// The agents in the order the sidebar lists them (`sidebar.agent_sort`).
 pub fn sort_agents(agents: &mut [AgentRow], sort: AgentSort) {
     match sort {
@@ -379,7 +384,12 @@ impl View<'_> {
             }
         };
         let tree_area = frame(buf, top, "Workspaces");
-        let agent_area = bottom.map(|b| frame(buf, b, "Agents"));
+        // The agents part's name says which agents it lists.
+        let agents_name = match self.config.agents_show {
+            crate::config::AgentsShow::Attention => "Needs you",
+            crate::config::AgentsShow::All => "Agents",
+        };
+        let agent_area = bottom.map(|b| frame(buf, b, agents_name));
 
         // One row of `within`: draw it, record what clicking it does.
         let mut put = |buf: &mut Buffer,
@@ -448,6 +458,9 @@ impl View<'_> {
             } else if row.down && !matches!(row.target, Some(Target::Machine(_))) {
                 // Its machine is down: what it shows is what was last seen.
                 muted
+            } else if row.idle && self.config.dim_idle_shells {
+                // Only a shell at its prompt: there, but nothing to look at.
+                muted
             } else {
                 surface
             };
@@ -456,6 +469,14 @@ impl View<'_> {
                     vec![glyph(row.state, self.indicators, t).unwrap_or(Span::raw("·"))],
                     None,
                 )
+            } else if row.branch.is_some() && !row.current {
+                // Only the workspace you're in says its branch: the others' would mostly be cut
+                // off at the sidebar's width, and the chooser (C-b w) lists every branch.
+                let row = Row {
+                    branch: None,
+                    ..row.clone()
+                };
+                tree_line(&row, &guide[k], self.config, t, self.indicators)
             } else {
                 tree_line(row, &guide[k], self.config, t, self.indicators)
             };
@@ -468,7 +489,7 @@ impl View<'_> {
             Some(a) => {
                 y = a.y;
                 if !self.collapsed && !boxed {
-                    put(buf, a, &mut y, vec![Span::raw("Agents")], header, None, None);
+                    put(buf, a, &mut y, vec![Span::raw(agents_name)], header, None, None);
                 }
                 a
             }
@@ -495,14 +516,14 @@ impl View<'_> {
                     y += 1;
                     divider(buf, y);
                     y += 1;
-                    put(buf, tree_area, &mut y, vec![Span::raw("Agents")], header, None, None);
+                    put(buf, tree_area, &mut y, vec![Span::raw(agents_name)], header, None, None);
                     divider(buf, y);
                     y += 1;
                 } else if y + 1 < tree_area.bottom() {
                     y += 1;
                     divider(buf, y);
                     if !self.collapsed {
-                        Line::from(Span::styled(" Agents ", header))
+                        Line::from(Span::styled(format!(" {agents_name} "), header))
                             .render(Rect::new(area.x + 2, y, area.width.saturating_sub(4), 1), buf);
                     }
                     y += 1;
@@ -513,7 +534,7 @@ impl View<'_> {
                 if !agents.is_empty() {
                     y += 1;
                     if !self.collapsed {
-                        put(buf, tree_area, &mut y, vec![Span::raw("Agents")], header, None, None);
+                        put(buf, tree_area, &mut y, vec![Span::raw(agents_name)], header, None, None);
                     }
                 }
                 tree_area
@@ -751,10 +772,10 @@ mod tests {
                 " ▾ corgi ● 2",
                 " ├─▸ main ⌂",
                 " ├─▸ main #2 ⌂",
-                " ├─▸ ● fix-login-redirect worktree/brave-river-1a2b",
+                " ├─▸ ● fix-login-redirect",
                 " └─▸ brave-river",
             ],
-            "a branch it already goes by isn't said twice"
+            "a branch it already goes by isn't said twice; others' only where you are"
         );
         assert_eq!(buf[(10, 2)].symbol(), "⌂");
         assert_eq!(buf[(10, 2)].fg, theme.muted, "the home mark is muted");
@@ -838,7 +859,7 @@ mod tests {
             "what the agent says it's doing"
         );
         assert_eq!(text(&buf, 4), " ▸ api                     │");
-        assert_eq!(text(&buf, 6), " Agents                    │");
+        assert_eq!(text(&buf, 6), " Needs you                 │");
         assert_eq!(
             text(&buf, 7),
             " ● Fix login kelpie        │",
@@ -873,6 +894,90 @@ mod tests {
         view.render(Rect::new(0, 0, 3, 10), &mut buf);
         assert_eq!(text(&buf, 0), " ●│", "collapsed: workspace icons only");
         assert_eq!(text(&buf, 1), " ·│");
+    }
+
+    #[test]
+    fn idle_shells_are_muted_and_only_the_current_workspace_shows_its_branch() {
+        let theme = builtin("catppuccin-mocha").unwrap();
+        let mut here = ws("s1", "kelpie", true, true);
+        here.branch = Some("feat/x".into());
+        let shell = Row {
+            target: Some(Target::Window {
+                ws: "s1".into(),
+                win: "w1".into(),
+            }),
+            depth: 1,
+            window: "1:zsh".into(),
+            idle: true,
+            ..Default::default()
+        };
+        let mut there = ws("s2", "api", false, false);
+        there.branch = Some("feat/y".into());
+        let tree = [here, shell, there];
+        let render = |dim: bool| {
+            let cfg = Sidebar {
+                agents: AgentsPlace::Below,
+                dim_idle_shells: dim,
+                ..Sidebar::default()
+            };
+            let area = Rect::new(0, 0, 28, 6);
+            let mut buf = Buffer::empty(area);
+            View {
+                tree: &tree,
+                agents: &[],
+                config: &cfg,
+                theme: &theme,
+                indicators: Indicators::Dots,
+                collapsed: false,
+                boxed: false,
+                cursor: None,
+                agent_cursor: None,
+                focused: false,
+            }
+            .render(area, &mut buf);
+            buf
+        };
+        let buf = render(true);
+        assert_eq!(
+            text(&buf, 1),
+            " ▾ kelpie feat/x           │",
+            "where you are: its branch"
+        );
+        assert_eq!(text(&buf, 3), " ▸ api                     │", "elsewhere: none");
+        assert_eq!(buf[(5, 2)].fg, theme.muted, "a shell at its prompt is muted");
+        let buf = render(false);
+        assert_ne!(buf[(5, 2)].fg, theme.muted, "dim_idle_shells = false: drawn as usual");
+    }
+
+    #[test]
+    fn the_agents_part_is_named_for_what_it_lists() {
+        assert!(needs_you(Some(Agent::Blocked)) && needs_you(Some(Agent::Done)));
+        assert!(!needs_you(Some(Agent::Working)) && !needs_you(Some(Agent::Idle)) && !needs_you(None));
+        let tree = [ws("s1", "kelpie", false, true)];
+        let agents = [agent("t1", "claude", 0)];
+        let (s, _) = render_split(&tree, &agents, true, 20);
+        assert_eq!(s[17], "┌ Needs you ───────────┐");
+        let theme = builtin("catppuccin-mocha").unwrap();
+        let cfg = Sidebar {
+            agents_show: crate::config::AgentsShow::All,
+            ..Sidebar::default()
+        };
+        let area = Rect::new(0, 0, 24, 20);
+        let mut buf = Buffer::empty(area);
+        View {
+            tree: &tree,
+            agents: &agents,
+            config: &cfg,
+            theme: &theme,
+            indicators: Indicators::Dots,
+            collapsed: false,
+            boxed: true,
+            cursor: None,
+            agent_cursor: None,
+            focused: false,
+        }
+        .render(area, &mut buf);
+        assert_eq!(text(&buf, 17), "┌ Agents ──────────────┐");
     }
 
     #[test]
@@ -997,7 +1102,7 @@ mod tests {
         .render(area, &mut buf);
         assert_eq!(text(&buf, 0), "┌ Workspaces ──────────┐");
         assert_eq!(text(&buf, 1), "│ ▸ kelpie             │");
-        assert_eq!(text(&buf, 3), "├─ Agents ─────────────┤");
+        assert_eq!(text(&buf, 3), "├─ Needs you ──────────┤");
         assert_eq!(text(&buf, 4), "│ ● Done it kelpie     │");
         assert_eq!(text(&buf, 6), "└──────────────────────┘");
         assert_eq!(
@@ -1069,7 +1174,7 @@ mod tests {
             s[15], "└──────────────────────┘",
             "the tree takes what the agents don't need"
         );
-        assert_eq!(s[16], "┌ Agents ──────────────┐");
+        assert_eq!(s[16], "┌ Needs you ───────────┐");
         assert_eq!(s[17], "│ ● claude kelpie      │");
         assert_eq!(s[18], "│ ● codex kelpie       │");
         assert_eq!(s[19], "└──────────────────────┘");
@@ -1081,11 +1186,11 @@ mod tests {
         // No agents: no bottom box, the tree has it all.
         let (s, _) = render_split(&tree, &[], true, 20);
         assert_eq!(s[19], "└──────────────────────┘");
-        assert!(!s.iter().any(|l| l.contains("Agents")), "{s:#?}");
+        assert!(!s.iter().any(|l| l.contains("Needs you")), "{s:#?}");
         // Unboxed: headers instead of boxes.
         let (s, _) = render_split(&tree, &agents, false, 20);
         assert_eq!(s[0], " Workspaces            │");
-        assert_eq!(s[17], " Agents                │");
+        assert_eq!(s[17], " Needs you             │");
         assert_eq!(s[18], " ● claude kelpie       │");
         assert_eq!(s[19], " ● codex kelpie        │");
     }
@@ -1143,7 +1248,7 @@ mod tests {
         );
         assert_eq!(s[3], "│ ▸ kelpie             │");
         assert_eq!(s[15], "┌──────────────────────┐");
-        assert_eq!(s[16], "│ Agents               │");
+        assert_eq!(s[16], "│ Needs you            │");
         assert_eq!(s[17], "├──────────────────────┤");
         assert_eq!(s[18], "│ ● claude kelpie      │");
         assert_eq!(s[19], "└──────────────────────┘");
@@ -1156,6 +1261,7 @@ mod tests {
         let theme = builtin("catppuccin-mocha").unwrap();
         let cfg = Sidebar {
             agents: AgentsPlace::Below,
+            header: SidebarHeader::Row,
             ..Sidebar::default()
         };
         let area = Rect::new(0, 0, 24, 12);
@@ -1184,7 +1290,7 @@ mod tests {
                 "│ ▸ api                │",
                 "│                      │",
                 "├──────────────────────┤",
-                "│ Agents               │",
+                "│ Needs you            │",
                 "├──────────────────────┤",
                 "│ ● claude kelpie      │",
             ],

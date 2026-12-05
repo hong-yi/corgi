@@ -306,8 +306,8 @@ impl App {
                 self.mode = Mode::Chooser(crate::chooser::Chooser::new(Some(at)));
                 false
             }
-            Action::NextAgent { done, any, back } => {
-                self.next_agent(done, any, back);
+            Action::NextAgent { which, back } => {
+                self.next_agent(which, back);
                 return;
             }
             Action::SelectAgent(n) => {
@@ -470,18 +470,27 @@ impl App {
     /// The next agent (after the focused pane, in tree order, wrapping) that's blocked, or finished unseen.
     /// The next agent waiting for you (`done`: finished unseen; `any`: any agent, in the
     /// sidebar's order), round from the end; `back`: the one before.
-    fn next_agent(&mut self, done: bool, any: bool, back: bool) {
-        let want = if done {
-            crate::status::Agent::Done
-        } else {
-            crate::status::Agent::Blocked
+    fn next_agent(&mut self, which: crate::commands::AgentKind, back: bool) {
+        use crate::commands::AgentKind;
+        use crate::status::Agent;
+        let order: Vec<crate::tree::Target> = match which {
+            // The "Needs you" list's own order (`sidebar.agent_sort`).
+            AgentKind::NeedsYou => self
+                .agent_rows(&|s| crate::sidebar::needs_you(s))
+                .iter()
+                .map(|a| a.target())
+                .collect(),
+            _ => self
+                .tree_agents()
+                .into_iter()
+                .filter(|r| match which {
+                    AgentKind::Blocked => r.state == Some(Agent::Blocked),
+                    AgentKind::Done => r.state == Some(Agent::Done),
+                    _ => true,
+                })
+                .filter_map(|r| r.target)
+                .collect(),
         };
-        let order: Vec<crate::tree::Target> = self
-            .tree_agents()
-            .into_iter()
-            .filter(|r| any || r.state == Some(want))
-            .filter_map(|r| r.target)
-            .collect();
         let here = self.window().map(|w| w.focus.clone());
         let at = order
             .iter()
@@ -495,12 +504,11 @@ impl App {
         match next {
             Some(t) => self.go(t),
             None => self.notify(
-                if any {
-                    "no agents running"
-                } else if done {
-                    "no agent has finished unseen"
-                } else {
-                    "no agent is waiting for you"
+                match which {
+                    AgentKind::Any => "no agents running",
+                    AgentKind::Done => "no agent has finished unseen",
+                    AgentKind::NeedsYou => "no agent needs you",
+                    AgentKind::Blocked => "no agent is waiting for you",
                 }
                 .into(),
             ),
@@ -740,13 +748,24 @@ impl App {
         self.with_tree(crate::tree::agents)
     }
 
-    /// The sidebar's agents list: every pane that reports a status, in the order the sidebar
+    /// The sidebar's agents list: every pane that reports a status (with `agents_show =
+    /// "attention"`, only those waiting for you or finished unseen), in the order the sidebar
     /// shows them (`sidebar.agent_sort`), folded or not.
     pub(super) fn sidebar_agents(&self) -> Vec<crate::sidebar::AgentRow> {
+        let all = self.config.sidebar.agents_show == crate::config::AgentsShow::All;
+        self.agent_rows(&|s| all || crate::sidebar::needs_you(s))
+    }
+
+    /// The agents whose state `keep` takes, as rows in the sidebar's order.
+    pub(super) fn agent_rows(
+        &self,
+        keep: &dyn Fn(Option<crate::status::Agent>) -> bool,
+    ) -> Vec<crate::sidebar::AgentRow> {
         let mut agents: Vec<_> = self
             .tree_agents()
             .into_iter()
             .enumerate()
+            .filter(|(_, row)| keep(row.state))
             .filter_map(|(order, row)| match &row.target {
                 Some(crate::tree::Target::Pane { ws, win, pane }) => Some(crate::sidebar::AgentRow {
                     ws: ws.clone(),

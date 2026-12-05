@@ -130,6 +130,9 @@ pub struct Row {
     pub link: Option<crate::machines::Link>,
     /// On a machine whose line is down: what's shown is what was last seen.
     pub down: bool,
+    /// On a pane row, and a one-pane window's: only a shell at its prompt (no agent, nothing
+    /// running, not named).
+    pub idle: bool,
 }
 
 impl Row {
@@ -316,6 +319,10 @@ fn pane_row(
         summary: (i.name)(p),
         title: t.and_then(|t| t.title.clone()),
         labels: t.map(|t| t.labels.clone()).unwrap_or_default(),
+        idle: t.is_some_and(|t| {
+            status::activity(t) == status::Activity::Prompt
+                && t.labels.get(crate::model::L_NAME).is_none_or(|n| n.is_empty())
+        }),
         ..Default::default()
     }
 }
@@ -492,6 +499,7 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
                 workspace: label.clone(),
                 machine: s.machine.clone(),
                 window,
+                idle: w.name.is_none() && panes.len() == 1 && panes[0].idle,
                 panes: panes.len(),
                 shape: w.root.shape(),
                 zoomed: w.zoomed && panes.len() > 1,
@@ -706,6 +714,8 @@ mod tests {
         assert!(!r[0].current, "a heading isn't where you are");
         assert!(r[1].current && r[2].current && !r[3].current);
         assert!(!r[3].foldable, "one pane: nothing to unfold");
+        assert!(r[3].idle, "a one-pane window whose shell is at its prompt");
+        assert!(!r[2].idle, "a split window isn't, whatever its panes are doing");
     }
 
     /// `doc()` with s3, a worktree of s1's repository, and s4, a second workspace at s1's
@@ -892,6 +902,7 @@ mod tests {
             ]
         );
         assert!(r[4].current, "the focused pane");
+        assert!(r[3].idle && !r[4].idle, "a shell at its prompt is idle; an agent isn't");
         assert_eq!(
             r[4].target,
             Some(Target::Pane {

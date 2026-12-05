@@ -3,6 +3,34 @@
 
 use crate::layout::{Dir, Preset, Side};
 
+/// Which agents `next-agent` goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentKind {
+    /// Waiting for you (`-b`, the default).
+    Blocked,
+    /// Finished a turn you haven't seen (`-d`).
+    Done,
+    /// Either: what the sidebar's "Needs you" lists (`-n`), in its order.
+    NeedsYou,
+    /// Any agent (`-a`).
+    Any,
+}
+
+impl AgentKind {
+    /// From `-d`, `-n` and `-a`; the widest wins, and none is `-b`.
+    fn from_flags(done: bool, needs: bool, any: bool) -> AgentKind {
+        if any {
+            AgentKind::Any
+        } else if needs {
+            AgentKind::NeedsYou
+        } else if done {
+            AgentKind::Done
+        } else {
+            AgentKind::Blocked
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     NewWindow {
@@ -54,11 +82,9 @@ pub enum Action {
     ChooseTree {
         workspaces: bool,
     },
-    /// Jump to the next agent that's blocked, or (`done`) that finished unseen.
+    /// Jump to the next agent of a kind: waiting, finished unseen, either, or any.
     NextAgent {
-        done: bool,
-        /// Any agent (in the sidebar's order), not only those waiting or finished.
-        any: bool,
+        which: AgentKind,
         /// The one before instead.
         back: bool,
     },
@@ -485,19 +511,17 @@ pub fn parse(line: &str) -> Result<Action, String> {
             workspaces: a("", "sw")?.has('s'),
         },
         "next-agent" => {
-            let a = a("", "bdap")?;
+            let a = a("", "bdnap")?;
             Action::NextAgent {
-                done: a.has('d'),
-                any: a.has('a'),
+                which: AgentKind::from_flags(a.has('d'), a.has('n'), a.has('a')),
                 // `-b` is the waiting ones (blocked), as it always was: back is only `-p`.
                 back: a.has('p'),
             }
         }
         "previous-agent" => {
-            let a = a("", "da")?;
+            let a = a("", "dna")?;
             Action::NextAgent {
-                done: a.has('d'),
-                any: a.has('a'),
+                which: AgentKind::from_flags(a.has('d'), a.has('n'), a.has('a')),
                 back: true,
             }
         }
@@ -753,16 +777,29 @@ mod tests {
         assert_eq!(
             parse("next-agent -a -p").unwrap(),
             Action::NextAgent {
-                done: false,
-                any: true,
+                which: AgentKind::Any,
                 back: true
             }
         );
         assert_eq!(
             parse("previous-agent -a").unwrap(),
             Action::NextAgent {
-                done: false,
-                any: true,
+                which: AgentKind::Any,
+                back: true
+            }
+        );
+        assert_eq!(
+            parse("next-agent -n").unwrap(),
+            Action::NextAgent {
+                which: AgentKind::NeedsYou,
+                back: false
+            },
+            "-n: waiting or finished unseen"
+        );
+        assert_eq!(
+            parse("previous-agent -d").unwrap(),
+            Action::NextAgent {
+                which: AgentKind::Done,
                 back: true
             }
         );
@@ -785,8 +822,7 @@ mod tests {
         assert_eq!(
             parse("next-agent -b").unwrap(),
             Action::NextAgent {
-                done: false,
-                any: false,
+                which: AgentKind::Blocked,
                 back: false
             },
             "-b: the waiting ones, forwards"

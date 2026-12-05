@@ -102,7 +102,7 @@ dialog starts with the filter as the workspace's name.
 
 | What | tmux preset | herdr preset | Command |
 |---|---|---|---|
-| Cycle through agents waiting for you | `C-b a` | none | `next-agent -b` |
+| Cycle through agents that need you (waiting, or finished unseen) | `C-b a` | none | `next-agent -n` |
 | Cycle through agents that finished and you haven't seen | `C-b A` | none | `next-agent -d` |
 | Cycle through every agent, any state | none | none | `next-agent -a` |
 | The agent at place N in the sidebar's list | none | none | `select-agent N` (1 is the first) |

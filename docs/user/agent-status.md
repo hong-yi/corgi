@@ -54,7 +54,7 @@ The label lives on the terminal in core, so every client agrees on it: other cor
 - **Breadcrumbs.** At the end of each pane's breadcrumbs row: a spinner while the agent works, a `●` in the state's colour for the others (blocked is red and done green in the default themes). A plain shell at its prompt shows nothing.
 - **Tab bar.** Each window's tab has a dot for its most urgent pane.
 - **Sidebar, Workspaces.** Each workspace row has a dot for its most urgent window. In the tree, windows and panes get dots too.
-- **Sidebar, Agents.** Every agent in every workspace, with its state, name and `workspace:window`. `sidebar.agent_sort = "priority"` puts blocked first, then done, working and idle. The default, `"grouped"`, keeps workspace order.
+- **Sidebar, Needs you.** The agents waiting for you or finished and not yet seen, with what each says it's doing and its workspace; once you've looked at a finished one, it leaves the list. `sidebar.agents_show = "all"` lists every agent instead, under "Agents". `sidebar.agent_sort = "priority"` puts blocked first, then done, working and idle. The default, `"grouped"`, keeps workspace order.
 - **Usage segment.** The `agents` segment in the tab bar counts them: `1 waiting · 2 working · 1 done`.
 - **Toasts.** When an agent becomes blocked or done in a pane you aren't looking at, a toast appears. Click it to go there. While your terminal window isn't focused, corgi also passes the notice on to your terminal. See [Notifications](notifications.md).
 
@@ -74,7 +74,7 @@ So a workspace with one agent working and another waiting for you shows as block
 
 | Key (tmux preset) | Command | Goes to |
 |---|---|---|
-| `C-b a` | `next-agent -b` | an agent waiting for you; press again for the next |
+| `C-b a` | `next-agent -n` | an agent that needs you (waiting, or finished unseen), as "Needs you" lists them; press again for the next |
 | `C-b A` | `next-agent -d` | an agent that finished unseen |
 
 Both work across workspaces. Other forms you can run at the `C-b :` prompt or bind to keys:

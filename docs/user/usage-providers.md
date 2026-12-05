@@ -35,7 +35,7 @@ Agents across every workspace, by state, from the status they report (no files r
 | Icon | `●` and the total |
 | Colour | The theme's `accent` |
 
-Read whenever the tab bar is drawn; hidden when there are no agents.
+Read whenever the tab bar is drawn; hidden when there are no agents, and while the sidebar is shown in full.
 
 ## claude
 

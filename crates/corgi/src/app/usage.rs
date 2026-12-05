@@ -269,9 +269,15 @@ impl App {
     /// What fits in `free` columns: each placed segment's text, whether it's stale, its colours.
     pub(super) fn usage_placed(&self, free: usize) -> Vec<(String, bool, ratatui::style::Style)> {
         let now = self.usage_now();
+        // The sidebar, shown in full, already says how each agent is doing: the agents segment
+        // would only repeat it. Collapsed or hidden, the segment is the summary on screen.
+        let sidebar = self.sidebar_mode == crate::config::SidebarMode::Show && self.areas().sidebar.is_some();
         let segs: Vec<(i32, Option<&Reading>)> = now
             .iter()
-            .map(|(s, r)| (s.priority, r.as_ref().map(|(r, _)| r)))
+            .map(|(s, r)| {
+                let shown = !(sidebar && s.provider == "agents");
+                (s.priority, r.as_ref().filter(|_| shown).map(|(r, _)| r))
+            })
             .collect();
         crate::usage::place(free, &segs)
             .into_iter()
