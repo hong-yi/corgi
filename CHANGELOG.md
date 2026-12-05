@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Fixed
+
+- A connection to core that sends a runaway event line (over 16 MiB, or with no end) is dropped and made again, instead of corgi holding the line in memory and slowing down with every frame of it. The hello reply is capped the same way (1 MiB), and only the last 64 KiB of `hc connect`'s error output is kept for its message.
+
 ## [0.1.6] - 2026-12-02
 
 ### Fixed

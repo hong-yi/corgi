@@ -3,7 +3,7 @@
 //! attach or events handle that owns the channel. A writer task sends.
 
 use crate::error::Error;
-use crate::events::{Applied, Lines, Notification, Snapshot};
+use crate::events::{Applied, Lines, MAX_LINE, Notification, Snapshot};
 use crate::types::{AttachResult, CloseReason, Display, Doc, HelloResult, SubscribeResult, Terminal};
 use crate::wire::{self, AUTOMATIC_INPUT, CLOSE, CREDIT, DATA, FACTS, FOCUS, RESIZE};
 use serde::de::DeserializeOwned;
@@ -19,6 +19,10 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 use tokio::sync::{mpsc, oneshot, watch};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest hello reply taken (it lists the core's methods and features: a few KiB).
+const MAX_HELLO: u64 = 1 << 20;
+/// How much of `hc connect`'s stderr is kept, from its end: enough for why it exited.
+const STDERR_TAIL: usize = 64 << 10;
 /// Extra credit for the events channel on top of the initial 256 KiB, as herdr-app does.
 const EVENTS_CREDIT: u32 = 1 << 20;
 
@@ -125,12 +129,15 @@ impl Client {
         let handshake = async {
             writer.write_all(format!("{hello}\n").as_bytes()).await?;
             writer.flush().await?;
-            reader.read_line(&mut line).await
+            (&mut reader).take(MAX_HELLO).read_line(&mut line).await
         };
         let n = match tokio::time::timeout(HELLO_TIMEOUT, handshake).await {
             Err(_) => return Err(Error::Timeout),
             Ok(r) => r.unwrap_or(0),
         };
+        if n as u64 == MAX_HELLO && !line.ends_with('\n') {
+            return Err(Error::Protocol(format!("hello reply longer than {MAX_HELLO} bytes")));
+        }
         if n == 0 {
             // `hc connect` exited: its stderr says why (bad session, core won't start, ...).
             let why = match stderr {
@@ -485,10 +492,16 @@ impl Events {
                 StreamFrame::Data(b) => {
                     self.client.send(self.channel, CREDIT, &(b.len() as u32).to_le_bytes());
                     let queue = &mut self.queue;
-                    self.lines.push(&b, |line| match Notification::parse(line) {
+                    let pushed = self.lines.push(&b, |line| match Notification::parse(line) {
                         Some(n) => queue.push_back(n),
                         None => tracing::debug!(line = %String::from_utf8_lossy(line), "unknown notification"),
                     });
+                    // Events would be lost past it: drop the connection, so a new one resyncs.
+                    if let Err(len) = pushed {
+                        tracing::error!(len, max = MAX_LINE, "event line too long; dropping the connection");
+                        self.client.close();
+                        return None;
+                    }
                 }
                 StreamFrame::Close(_) => return None,
                 StreamFrame::Resize(..) => {}
@@ -532,11 +545,7 @@ async fn open(t: &Transport) -> Result<(Reader, Writer, Option<tokio::process::C
             let stdin = child.stdin.take().unwrap();
             let stdout = child.stdout.take().unwrap();
             let mut stderr = child.stderr.take().unwrap();
-            let task = tokio::spawn(async move {
-                let mut s = String::new();
-                let _ = stderr.read_to_string(&mut s).await;
-                s
-            });
+            let task = tokio::spawn(async move { tail(&mut stderr, STDERR_TAIL).await });
             Ok((Box::new(stdout), Box::new(stdin), Some(child), Some(task)))
         }
         #[cfg(unix)]
@@ -551,6 +560,20 @@ async fn open(t: &Transport) -> Result<(Reader, Writer, Option<tokio::process::C
 }
 
 type StderrTask = tokio::task::JoinHandle<String>;
+
+/// Everything `r` says until it ends, keeping only the last `keep` bytes of it.
+async fn tail(r: &mut (impl AsyncRead + Unpin), keep: usize) -> String {
+    let mut kept: VecDeque<u8> = VecDeque::new();
+    let mut buf = vec![0u8; 8 << 10];
+    while let Ok(n) = r.read(&mut buf).await
+        && n > 0
+    {
+        kept.extend(&buf[..n]);
+        let over = kept.len().saturating_sub(keep);
+        kept.drain(..over);
+    }
+    String::from_utf8_lossy(kept.make_contiguous()).into_owned()
+}
 
 /// `hc` prints `{"error":{"message":..,"hint":..}}` when it can't connect; prefer that over raw text.
 fn describe(stderr: &str) -> Option<String> {
@@ -678,6 +701,37 @@ mod tests {
         assert_eq!(describe(e).unwrap(), "socket path too long (use a shorter HC_SESSION)");
         assert_eq!(describe("plain failure\n").unwrap(), "plain failure");
         assert_eq!(describe("  "), None);
+    }
+
+    #[tokio::test]
+    async fn stderr_keeps_only_its_tail() {
+        let mut said: &[u8] = b"0123456789";
+        assert_eq!(tail(&mut said, 4).await, "6789");
+        let mut long = vec![b'a'; 100_000];
+        long.extend(b"why it exited");
+        assert_eq!(tail(&mut long.as_slice(), 13).await, "why it exited");
+        assert_eq!(tail(&mut &b"short"[..], 64).await, "short");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_endless_hello_reply_is_refused() {
+        // A "core" that answers hello with one line that never ends.
+        let t = Transport::Spawn {
+            program: "sh".into(),
+            args: vec!["-c".into(), "yes x | tr -d '\\n'".into()],
+            cwd: None,
+            env: vec![],
+        };
+        let started = std::time::Instant::now();
+        match Client::connect(&t).await {
+            Err(Error::Protocol(m)) => assert!(m.contains("longer than"), "{m}"),
+            other => panic!("expected a protocol error, got {:?}", other.map(|_| ())),
+        }
+        assert!(
+            started.elapsed() < HELLO_TIMEOUT,
+            "refused at the limit, not the timeout"
+        );
     }
 
     #[test]
