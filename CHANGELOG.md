@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-06
+
 ### Changed
 
 - Sidebar: an agent's state shows once on the way down the tree, on the deepest row that's shown. An unfolded workspace or window no longer repeats its panes' dots; a folded one still rolls them up.
