@@ -186,7 +186,7 @@ The "Hint" column is the key-hints dialog's group and label. A dash means the ke
 | `)` | `switch-client -n` | | - |
 | `w` | `choose-tree` | | Workspaces: `w` choose from the tree |
 | `s` | `choose-tree -s` | | Workspaces: `s` choose workspace |
-| `a` | `next-agent -b` | | Agents: `a` next blocked agent |
+| `a` | `next-agent -n` | | Agents: `a` agent needing you |
 | `A` | `next-agent -d` | | Agents: `A` next finished agent |
 | `d` | `detach-client` | | Other: `d` detach |
 | `:` | `command-prompt` | | Other: `:` command |
@@ -198,7 +198,7 @@ The "Hint" column is the key-hints dialog's group and label. A dash means the ke
 | `R` | `source-file` | | Other: `R` reload config |
 | the prefix (`C-b`) | `send-prefix` | | Other: `C-b` send C-b |
 
-Differences from tmux: `l` is a pane direction (as are `h j k`), so `last-window` is on `Tab`. `C-b a` runs `next-agent -b`: the next agent waiting for you (blocked), in tree order, wrapping round. See [next-agent](commands.md#next-agent).
+Differences from tmux: `l` is a pane direction (as are `h j k`), so `last-window` is on `Tab`. `C-b a` runs `next-agent -n`: the next agent that needs you (waiting for you, or finished and not yet seen), in the order the sidebar's "Needs you" lists them, wrapping round. See [next-agent](commands.md#next-agent).
 
 ### `resize` table
 

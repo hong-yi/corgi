@@ -74,7 +74,7 @@ So a workspace with one agent working and another waiting for you shows as block
 
 | Key (tmux preset) | Command | Goes to |
 |---|---|---|
-| `C-b a` | `next-agent -b` | an agent waiting for you; press again for the next |
+| `C-b a` | `next-agent -n` | an agent that needs you (waiting, or finished unseen), as "Needs you" lists them; press again for the next |
 | `C-b A` | `next-agent -d` | an agent that finished unseen |
 
 Both work across workspaces. Other forms you can run at the `C-b :` prompt or bind to keys:

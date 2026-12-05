@@ -231,9 +231,9 @@ fn tmux_rows() -> Vec<Row> {
         (
             "prefix",
             "a",
-            "next-agent -b",
+            "next-agent -n",
             false,
-            Some((a, "a", "next blocked agent")),
+            Some((a, "a", "agent needing you")),
         ),
         (
             "prefix",

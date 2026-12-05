@@ -239,22 +239,23 @@ The tree chooser, at the current window; with `-s`, at the current workspace. `-
 
 ### next-agent
 
-`next-agent [-d] [-a] [-p] [-b]`
+`next-agent [-n] [-d] [-a] [-p] [-b]`
 
 Goes to the next agent waiting for you, after the focused pane in tree order, wrapping round.
 
 | Option | Meaning |
 |---|---|
+| `-n` | Agents that need you: waiting, or finished a turn you haven't seen. In the order the sidebar's "Needs you" lists them (`sidebar.agent_sort`). `C-b a` runs this. |
 | `-d` | Agents that finished a turn you haven't seen, instead of those waiting. |
 | `-a` | Any agent. |
 | `-p` | The one before instead. |
 | `-b` | Agents waiting for you (blocked): the default, said explicitly. |
 
-When there's none: "no agent is waiting for you", "no agent has finished unseen" or "no agents running".
+When there's none: "no agent is waiting for you", "no agent has finished unseen", "no agent needs you" or "no agents running".
 
 ### previous-agent
 
-`previous-agent [-d] [-a]`: `next-agent -p`, with the same `-d` and `-a`.
+`previous-agent [-n] [-d] [-a]`: `next-agent -p`, with the same `-n`, `-d` and `-a`.
 
 ### select-agent
 
