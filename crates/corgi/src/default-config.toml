@@ -110,10 +110,10 @@ resize = "RESIZE"
 mode = "show"
 # "box" (a rounded border around it) or "line" (a line between it and the panes).
 style = "box"
-# With "box": where each part's name ("Workspaces", "Agents") goes: "row" (a row
-# of its own at the top, a line under it, like the panes' breadcrumbs) or
-# "border" (in the box's top border).
-header = "row"
+# With "box": where each part's name ("Workspaces", "Needs you") goes: "border"
+# (in the box's top border) or "row" (a row of its own at the top, a line under
+# it, like the panes' breadcrumbs).
+header = "border"
 # Empty columns between the sidebar and the panes (0-10).
 padding = 1
 
@@ -143,6 +143,11 @@ agents = "split"
 # With "split": the most of the sidebar's height the agents take, in percent
 # (20-80). Their box is only as tall as they need, and not there without any.
 agents_height = 50
+# Which agents the list shows: "attention" (waiting for you, or finished and
+# not yet seen: "Needs you"; working agents show in the tree) or "all".
+agents_show = "attention"
+# Draw panes and windows that are only a shell at its prompt muted.
+dim_idle_shells = true
 
 [usage]
 # Status in the tab bar's free space, placed by priority (higher first) in the

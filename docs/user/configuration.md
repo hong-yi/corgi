@@ -130,16 +130,18 @@ The badge at the start of the tab bar: what your keys do now. Any text; `""` hid
 |---|---|---|---|
 | `mode` | `"show"`, `"collapsed"`, `"hidden"` | `"show"` | `collapsed`: status icons only. `C-b b` toggles. It hides below 60 columns. |
 | `style` | `"box"`, `"line"` | `"box"` | A box around it, or a line between it and the panes. |
-| `header` | `"row"`, `"border"` | `"row"` | With `box`: each part's name ("Workspaces", "Agents") on a row of its own with a line under it, or in the box's top border. |
+| `header` | `"border"`, `"row"` | `"border"` | With `box`: each part's name ("Workspaces", "Needs you") in the box's top border, or on a row of its own with a line under it. |
 | `padding` | integer, 0-10 | `1` | Empty columns between the sidebar and the panes. |
 | `width` | integer, 10-80 | `26` | Starting width. Dragging its edge or resizing it with keys overrides this for your client. |
-| `workspace_row` | template | `"{state} {workspace} {home} {branch}"` | A workspace's row. |
+| `workspace_row` | template | `"{state} {workspace} {home} {branch}"` | A workspace's row. `{branch}` shows on the current workspace's row only; the chooser (`C-b w`) shows every branch. |
 | `window_row` | template | `"{state} {window} {panes}"` | A window's row. |
-| `pane_row` | template | `"{state} {agent}"` | A pane's row. |
+| `pane_row` | template | `"{state} {summary}"` | A pane's row. |
 | `agent_row` | template | `"{state} {summary} {workspace}"` | A row in the agents list. |
 | `agent_sort` | `"grouped"`, `"priority"` | `"grouped"` | Agents in workspace order, or most urgent first (waiting, done, working, idle). |
 | `agents` | `"split"`, `"below"` | `"split"` | The sidebar in two (tree on top, agents below, each boxed), or the agents straight after the tree. |
 | `agents_height` | integer, 20-80 | `50` | With `split`: the most of the height the agents' box takes, in percent. It's only as tall as its agents need, and not there without any. |
+| `agents_show` | `"attention"`, `"all"` | `"attention"` | Which agents the list shows. `attention` ("Needs you"): those waiting for you or finished and not yet seen; an agent you've looked at leaves it, and working agents show in the tree only. `all` ("Agents"): every agent. |
+| `dim_idle_shells` | bool | `true` | Draw panes and one-pane windows that are only a shell at its prompt (no agent, nothing running, not named) muted. |
 
 The templates' tokens: [sidebar tokens](sidebar-tokens.md).
 

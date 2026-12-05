@@ -740,13 +740,16 @@ impl App {
         self.with_tree(crate::tree::agents)
     }
 
-    /// The sidebar's agents list: every pane that reports a status, in the order the sidebar
+    /// The sidebar's agents list: every pane that reports a status (with `agents_show =
+    /// "attention"`, only those waiting for you or finished unseen), in the order the sidebar
     /// shows them (`sidebar.agent_sort`), folded or not.
     pub(super) fn sidebar_agents(&self) -> Vec<crate::sidebar::AgentRow> {
+        let all = self.config.sidebar.agents_show == crate::config::AgentsShow::All;
         let mut agents: Vec<_> = self
             .tree_agents()
             .into_iter()
             .enumerate()
+            .filter(|(_, row)| all || crate::sidebar::needs_you(row.state))
             .filter_map(|(order, row)| match &row.target {
                 Some(crate::tree::Target::Pane { ws, win, pane }) => Some(crate::sidebar::AgentRow {
                     ws: ws.clone(),
