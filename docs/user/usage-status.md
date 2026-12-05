@@ -43,7 +43,7 @@ Memory, CPU percentage and cost aren't built yet.
 
 ### agents
 
-Counts every agent across all workspaces: waiting for you (blocked), working, and finished but not yet seen. With only idle agents, it shows `N idle`. Its short form is `!1 ●2 ✓1`. Its fields: `{waiting}` `{working}` `{done}` `{idle}`.
+Counts every agent across all workspaces: waiting for you (blocked), working, and finished but not yet seen. It's left out while the sidebar is shown in full, which already says how each agent is doing; with the sidebar collapsed or hidden, it's back. With only idle agents, it shows `N idle`. Its short form is `!1 ●2 ✓1`. Its fields: `{waiting}` `{working}` `{done}` `{idle}`.
 
 ### claude
 
