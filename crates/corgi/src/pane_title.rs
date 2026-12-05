@@ -329,7 +329,7 @@ impl Tab<'_> {
 }
 
 /// At most `w` cells, with `…` when cut.
-fn truncate(s: &str, w: u16) -> String {
+pub fn truncate(s: &str, w: u16) -> String {
     if s.width() as u16 <= w {
         return s.to_string();
     }
