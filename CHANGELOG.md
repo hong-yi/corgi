@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Log: a pane that closes because its program ended is logged at `info` with its exit code, signal, reason, command and folder, before corgi removes the finished terminal from core; a close or kill from corgi itself is logged too. When a pane disappears, `corgi.log` now says whether it exited or was killed, and whether corgi did it.
+
 ## [0.1.9] - 2026-12-06
 
 ### Changed

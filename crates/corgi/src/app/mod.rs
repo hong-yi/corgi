@@ -1379,6 +1379,21 @@ impl App {
     }
 
     fn close_pane(&mut self, addr: &str) {
+        // Say why, before the terminal's record goes (`rm_if_finished`): afterwards nothing
+        // tells a clean exit from a kill.
+        if let Some(t) = self.terminals.get(addr).filter(|t| !t.is_live()) {
+            let workspace = self.doc.locate(addr).map(|(si, _)| self.doc.workspaces[si].id.clone());
+            tracing::info!(
+                pane = addr,
+                workspace = workspace.as_deref().unwrap_or(""),
+                reason = t.reason.as_deref().unwrap_or(""),
+                exit_code = ?t.exit_code,
+                signal = ?t.signal,
+                argv = ?t.argv,
+                cwd = %t.cwd,
+                "pane closed: its program ended"
+            );
+        }
         if self.doc.remove_pane(addr) {
             self.dirty = true;
         }
@@ -1410,6 +1425,7 @@ impl App {
     }
 
     fn kill(&self, addrs: Vec<String>) {
+        tracing::info!(panes = ?addrs, "killing panes");
         let c = self.client.clone();
         tokio::spawn(async move {
             for a in addrs {
