@@ -38,6 +38,7 @@ Each action is a [command](commands.md); keys, menus and `[[keys.bind]]` all run
 | Next / previous workspace | `switch-client -n` / `-p`, `next-workspace`, `previous-workspace` | `)`, `(` | | | Click a workspace in the sidebar (goes straight to it) |
 | Tree chooser, at the window | `choose-tree` | `w` | `g` | | Narrow layout's "switch" |
 | Tree chooser, at the workspace | `choose-tree -s` | `s` | `w` | | |
+| Every pane at once (exposé) | `expose` | `E` | `E` | | Click a tile (goes to its pane) |
 | Agent waiting for you | `next-agent` (`-p`, `-b` back) | `a` (runs `-b`: the previous one) | | | Click an agent in the sidebar |
 | Agent finished unseen | `next-agent -d` | `A` | | | |
 | Any agent | `next-agent -a`, `previous-agent -a` | | | | |

@@ -306,6 +306,10 @@ impl App {
                 self.mode = Mode::Chooser(crate::chooser::Chooser::new(Some(at)));
                 false
             }
+            Action::Expose => {
+                self.open_expose();
+                false
+            }
             Action::NextAgent { which, back } => {
                 self.next_agent(which, back);
                 return;

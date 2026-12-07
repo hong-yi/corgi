@@ -40,6 +40,7 @@ impl App {
                     self.save_view();
                 }
             }
+            Mode::Expose(e) => self.expose_key(e, k),
             Mode::Keys(mut kl) => {
                 let rows = self.key_rows();
                 match kl.key(&k, &rows) {

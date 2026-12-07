@@ -9,6 +9,7 @@ mod config;
 mod copy;
 mod display;
 mod doctor;
+mod expose;
 mod form;
 mod host_notify;
 mod input;
