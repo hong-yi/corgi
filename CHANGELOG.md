@@ -5,9 +5,15 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-07
+
 ### Added
 
 - Exposé (`C-b E`, `expose`): every pane of every window, in tiles grouped under their workspaces, each showing its screen live. Arrows move between tiles, `Tab` and `1`–`9` jump between workspaces, Enter (or a click) goes to the pane. Panes out of sight are attached only while their tile is on screen, at their own size.
+
+### Fixed
+
+- Dependencies: serde_json 1.0.157, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 
 ## [0.1.9] - 2026-12-06
 
