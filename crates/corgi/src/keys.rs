@@ -228,6 +228,7 @@ fn tmux_rows() -> Vec<Row> {
             false,
             Some((s, "s", "choose workspace")),
         ),
+        ("prefix", "E", "expose", false, Some((s, "E", "every pane at once"))),
         (
             "prefix",
             "a",
@@ -364,6 +365,7 @@ fn herdr_rows() -> Vec<Row> {
         ),
         ("prefix", "w", "choose-tree -s", false, Some((s, "w", "workspaces"))),
         ("prefix", "g", "choose-tree", false, Some((s, "g", "go to"))),
+        ("prefix", "E", "expose", false, Some((s, "E", "every pane at once"))),
         ("prefix", "q", "detach-client", false, Some((o, "q", "detach"))),
         ("prefix", ":", "command-prompt", false, Some((o, ":", "command"))),
         ("prefix", "?", "list-keys", false, Some((o, "?", "all keys"))),

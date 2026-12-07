@@ -186,6 +186,7 @@ The "Hint" column is the key-hints dialog's group and label. A dash means the ke
 | `)` | `switch-client -n` | | - |
 | `w` | `choose-tree` | | Workspaces: `w` choose from the tree |
 | `s` | `choose-tree -s` | | Workspaces: `s` choose workspace |
+| `E` | `expose` | | Workspaces: `E` every pane at once |
 | `a` | `next-agent -n` | | Agents: `a` agent needing you |
 | `A` | `next-agent -d` | | Agents: `A` next finished agent |
 | `d` | `detach-client` | | Other: `d` detach |
@@ -262,6 +263,7 @@ Empty.
 | `D` | `kill-workspace` | | Workspaces: `D` close workspace |
 | `w` | `choose-tree -s` | | Workspaces: `w` workspaces |
 | `g` | `choose-tree` | | Workspaces: `g` go to |
+| `E` | `expose` | | Workspaces: `E` every pane at once |
 | `q` | `detach-client` | | Other: `q` detach |
 | `:` | `command-prompt` | | Other: `:` command |
 | `?` | `list-keys` | | Other: `?` all keys |

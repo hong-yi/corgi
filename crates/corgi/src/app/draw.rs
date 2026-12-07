@@ -325,6 +325,13 @@ impl App {
                 );
                 self.mode = Mode::Chooser(ch);
             }
+            Mode::Expose(_) => {
+                let Mode::Expose(e) = std::mem::replace(&mut self.mode, Mode::Normal) else {
+                    unreachable!()
+                };
+                self.draw_expose(f, &e);
+                self.mode = Mode::Expose(e);
+            }
             Mode::Menu(m, _) => m.render(self.screen, f.buffer_mut(), &theme),
             Mode::Copy(..) => self.draw_copy(f, &rects),
             Mode::Popup => {}
@@ -509,7 +516,7 @@ impl App {
             Mode::Prefix(_) => (m.prefix.clone(), t.mode_prefix),
             // Repeat keys still work without the prefix: the prefix badge, until the window lapses.
             Mode::Repeat(until) if std::time::Instant::now() < *until => (m.prefix.clone(), t.mode_prefix),
-            Mode::Chooser(_) => (m.choose.clone(), t.mode_dialog),
+            Mode::Chooser(_) | Mode::Expose(_) => (m.choose.clone(), t.mode_dialog),
             Mode::Prompt(p) if matches!(p.then, super::Then::Confirm(_)) => (m.confirm.clone(), t.mode_dialog),
             Mode::Prompt(p) if matches!(p.then, super::Then::Command { .. }) => (m.command.clone(), t.mode_dialog),
             Mode::Prompt(_) => (m.rename.clone(), t.mode_dialog),

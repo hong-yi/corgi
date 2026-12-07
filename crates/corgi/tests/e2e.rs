@@ -942,6 +942,96 @@ command = "resize-pane -Z"
 }
 
 #[test]
+fn expose_shows_every_pane_by_workspace_and_goes_to_one() {
+    let Some(core) = Core::start("ex") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    let beta = core.dir.join("beta");
+    std::fs::create_dir_all(&beta).unwrap();
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    let live_count = |n: usize| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while live(&core).len() != n {
+            assert!(Instant::now() < end, "{} terminals, want {n}", live(&core).len());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    h.typ("echo ONE-$((1+1))\r");
+    h.wait_for("ONE-2", 10);
+    // A second workspace, with two windows: only the last is on screen.
+    h.typ(&format!("\x02:new-workspace -c {}\r", beta.display()));
+    live_count(2);
+    h.wait_for("$", 10);
+    std::thread::sleep(Duration::from_millis(300));
+    h.typ("echo TWO-$((2+2))\r");
+    h.wait_for("TWO-4", 10);
+    h.typ("\x02c");
+    live_count(3);
+    std::thread::sleep(Duration::from_millis(300));
+    h.typ("echo THREE-$((3+3))\r");
+    h.wait_for("THREE-6", 10);
+    assert!(
+        !h.screen().iter().any(|l| l.contains("ONE-2")),
+        "another workspace's pane is out of sight"
+    );
+
+    // C-b E: every pane, each showing its screen, under its workspace's heading.
+    h.typ("\x02E");
+    h.wait_for("3 panes in 2 workspaces", 5);
+    let s = h.wait_for("ONE-2", 10);
+    let s = if s.iter().any(|l| l.contains("TWO-4")) {
+        s
+    } else {
+        h.wait_for("TWO-4", 10)
+    };
+    let row = |what: &str| s.iter().position(|l| l.contains(what)).unwrap();
+    assert!(s.iter().any(|l| l.contains("THREE-6")), "{}", s.join("\n"));
+    let beta_heading = s
+        .iter()
+        .position(|l| l.contains("beta") && l.contains("2 panes"))
+        .unwrap_or_else(|| panic!("beta's heading:\n{}", s.join("\n")));
+    assert!(s.iter().any(|l| l.contains("1 pane")), "the first workspace's heading");
+    assert!(
+        row("ONE-2") < beta_heading,
+        "the first workspace's pane above beta's heading"
+    );
+    assert!(row("TWO-4") > beta_heading && row("THREE-6") > beta_heading);
+    assert!(h.screen()[ROWS as usize - 1].contains("Enter go"));
+
+    // 1: the first workspace's pane; Enter goes there.
+    h.typ("1");
+    std::thread::sleep(Duration::from_millis(200));
+    h.typ("\r");
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let s = h.screen();
+        if !s.iter().any(|l| l.contains("Exposé")) && s.iter().any(|l| l.contains("ONE-2")) {
+            assert!(!s.iter().any(|l| l.contains("THREE-6")), "{}", s.join("\n"));
+            break;
+        }
+        assert!(Instant::now() < end, "went to the first workspace:\n{}", s.join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Typing goes to it.
+    h.typ("echo BACK-$((4+4))\r");
+    h.wait_for("BACK-8", 10);
+
+    // Esc closes it without going anywhere.
+    h.typ("\x02E");
+    h.wait_for("Exposé", 5);
+    h.typ("\x1b");
+    let end = Instant::now() + Duration::from_secs(5);
+    while h.screen().iter().any(|l| l.contains("Exposé")) {
+        assert!(Instant::now() < end, "closed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(h.screen().iter().any(|l| l.contains("BACK-8")));
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
+#[test]
 fn herdr_preset_and_resize_mode() {
     let Some(core) = Core::start("h") else { return };
     core.config("[sidebar]\nmode = \"hidden\"\n[keys]\npreset = \"herdr\"\n");

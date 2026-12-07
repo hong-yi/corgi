@@ -82,6 +82,8 @@ pub enum Action {
     ChooseTree {
         workspaces: bool,
     },
+    /// Every pane at once, in tiles grouped by workspace (`expose`).
+    Expose,
     /// Jump to the next agent of a kind: waiting, finished unseen, either, or any.
     NextAgent {
         which: AgentKind,
@@ -219,6 +221,7 @@ pub const NAMES: &[&str] = &[
     "detach-client",
     "display-popup",
     "edit-scrollback",
+    "expose",
     "dialog",
     "display-menu",
     "display-usage",
@@ -510,6 +513,7 @@ pub fn parse(line: &str) -> Result<Action, String> {
         "choose-tree" => Action::ChooseTree {
             workspaces: a("", "sw")?.has('s'),
         },
+        "expose" => Action::Expose,
         "next-agent" => {
             let a = a("", "bdnap")?;
             Action::NextAgent {
@@ -911,6 +915,7 @@ mod tests {
             parse("choose-tree -s").unwrap(),
             Action::ChooseTree { workspaces: true }
         );
+        assert_eq!(parse("expose").unwrap(), Action::Expose);
         assert_eq!(
             parse("send-keys 'ls -la' Enter").unwrap(),
             Action::SendKeys(vec!["ls -la".into(), "Enter".into()], false)
