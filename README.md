@@ -2,32 +2,36 @@
 
 A tmux-style terminal UI for [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`).
 Core keeps the terminals running; corgi arranges them into workspaces, windows and panes, with tmux keys,
-a sidebar of workspaces and agents, and agent status that agents report themselves. Detach, close the
-window or lose your ssh connection: the programs keep running in core, and the next `corgi` shows them again.
+a sidebar of your workspaces grouped by repository, and agent status that agents report themselves. Detach,
+close the window or lose your ssh connection: the programs keep running in core, and the next `corgi` shows
+them again.
 
 ```
-┌───────────────────────┐ ┌──────────────────────────────────┐┌────────────────────────────────┐
-│ Workspaces            │ │ ~ › src › web                    ││ web › claude › Fixing a bug  ⠹ │
-├───────────────────────┤ ├──────────────────────────────────┤├────────────────────────────────┤
-│ ▾ ● web main          │ │ $ cargo test                     ││ > Reading src/main.rs          │
-│     0:zsh             │ │    Compiling web v0.1.0          ││ > Editing src/parse.rs         │
-│   ● 1:claude          │ │     Finished `test` profile      ││                                │
-│ ▾ api feature/login   │ │      Running unittests           ││                                │
-│     0:nvim            │ │ test result: ok. 42 passed       ││                                │
-│                       │ │ $                                ││                                │
-└───────────────────────┘ │                                  ││                                │
-┌───────────────────────┐ │                                  ││                                │
-│ Agents                │ │                                  ││                                │
-├───────────────────────┤ │                                  ││                                │
-│ ● claude web:1:claude │ │                                  ││                                │
-│                       │ │                                  ││                                │
-└───────────────────────┘ └──────────────────────────────────┘└────────────────────────────────┘
- NORMAL   0:zsh   1:claude* ●   +                             1 working   claude 62% left of 5h
+┌ Workspaces ────────────┐ ┌───────────────────────────────────┐┌──────────────────────────────────┐
+│ ▾ web                  │ │  ~ › web                          ││  … › Fixing a bug             ⠴  │
+│ └─▾ main ⌂             │ ├───────────────────────────────────┤├──────────────────────────────────┤
+│   ├── 0:bash           │ │ $ cargo test                      ││ > Reading src/main.rs            │
+│   └─▾ 1 ◫2             │ │    Compiling web v0.1.0           ││ > Editing src/parse.rs           │
+│     ├── bash           │ │     Finished `test` profile       ││                                  │
+│     └── ● Fixing a bug │ │      Running unittests            ││                                  │
+│ ▾ api ● 1              │ │ test result: ok. 42 passed        ││                                  │
+│ └─▾ main ⌂             │ │ $                                 ││                                  │
+│   └── ● 0:Run the migra│ │                                   ││                                  │
+│                        │ │                                   ││                                  │
+└────────────────────────┘ │                                   ││                                  │
+┌ Needs you ─────────────┐ │                                   ││                                  │
+│ ● Run the migrations? a│ │                                   ││                                  │
+└────────────────────────┘ └───────────────────────────────────┘└──────────────────────────────────┘
+ NORMAL   0:bash-  1:Fixing a bug* ●  +
 ```
 
-The default look: the sidebar with the workspace tree and every agent, each pane in its own box with a
-breadcrumbs row (the spinner says the agent is working), and the tab bar with the mode badge, the windows and
-usage segments.
+The default look, drawn by corgi itself. The sidebar's tree lists each repository (`web`, `api`) with its
+checkout (`⌂`) and any worktrees under it, then their windows and panes; a split window shows its shape and
+pane count (`◫2`), and an agent's row says what it's doing. The **Needs you** box lists only the agents waiting
+for you or finished and not yet seen: here `api`'s agent is asking a question, and `C-b a` goes to it. Each
+pane has a breadcrumbs row (the spinner says the agent is working), and the tab bar has the mode badge and the
+windows, an unnamed one going by what its agent is doing. When Claude Code or Codex have data, usage segments
+(their limits left) fill the tab bar's free space.
 
 ## See it
 
@@ -52,6 +56,19 @@ where you left them.
 ![corgi: choosing a workspace, then copying a column of text](docs/assets/demos/choose-and-copy.gif)
 
 The demos are recorded from corgi itself (`just demos`), each on a scratch core and home folder.
+
+**And more.**
+
+- `C-b E`, the exposé: every pane of every window at once, live, grouped by workspace; Enter goes to one.
+- `C-b W`, worktrees: open, make and remove the repository's git worktrees, each a workspace of its own
+  ([Worktrees](docs/user/worktrees.md)).
+- `C-b M`, machines: workspaces on other machines that your core reaches over ssh, beside your local ones
+  ([Remote machines](docs/user/remote-machines.md)).
+- Popups and custom commands: bind any command to a key, run a program in a popup over everything, or keep a
+  floating shell you hide and show with one key (`display-popup -P`); see
+  [Custom commands](docs/user/custom-commands.md).
+- `C-b u`, usage: Claude Code and Codex limits and tokens, with segments in the tab bar
+  ([Usage status](docs/user/usage-status.md)).
 
 ## Install
 
