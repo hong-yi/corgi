@@ -112,8 +112,10 @@ what the pane runs or what its agent says it's doing; `*` marks the pane you're 
 agent's tile has a border in the theme's waiting colour, a finished one in its done colour, and
 the tile under the cursor a thick one. The badge says CHOOSE.
 
-Tiles are shaped like your panes and as big as they can be with everything on one screen. With
-too many for that, the tiles shrink to a minimum size and the exposé scrolls.
+The tiles fill the screen. corgi picks the number of columns that shows the most of each pane
+(one pane gets the whole screen), and a workspace's last row stretches across the full width.
+With too many for one screen, the tiles keep a minimum height and the exposé scrolls. A tile
+shows its pane at the pane's own size, so a tile bigger than its pane has room to spare.
 
 | Key | Does |
 |---|---|

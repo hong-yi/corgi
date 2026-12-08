@@ -36,46 +36,72 @@ pub const MIN_H: u16 = 6;
 /// Blank columns between tiles side by side.
 const GAP: u16 = 1;
 
-/// Lay out groups of `counts` tiles in `width × height`. `aspect` is a pane's rows per column
-/// (the panes' area on screen), so tiles are shaped like the panes they show. Tiles are as big
-/// as they can be with everything on one screen, and never wider than half of it while there's
-/// room for two side by side; when even the smallest don't fit, it scrolls.
+/// Lay out groups of `counts` tiles in `width × height`, filling it. The number of columns is the
+/// one that shows the most of each pane: `aspect` is a pane's rows per column (the panes' area on
+/// screen), so a tile's inner width counts as far as its height would show a pane that shape.
+/// The tiles then stretch to fill the area, a group's short last row across the whole width;
+/// when even the shortest tiles don't fit on one screen, they keep that height and it scrolls.
 pub fn grid(counts: &[usize], width: u16, height: u16, aspect: f32) -> Grid {
     let width = width.max(1);
     let max_cols = ((width + GAP) / (MIN_W + GAP)).max(1);
-    let shape = |cols: u16| {
-        let w = (width - (cols - 1) * GAP) / cols;
-        let inner = ((w.saturating_sub(2)) as f32 * aspect).round() as u16;
-        let h = (inner + 2).clamp(MIN_H, height.saturating_sub(1).max(MIN_H));
-        (w, h)
-    };
     // Headings, and the blank row between groups.
     let fixed = counts.len() as u16 * 2 - (!counts.is_empty()) as u16;
     let rows = |cols: u16| counts.iter().map(|&n| n.div_ceil(cols as usize) as u16).sum::<u16>();
-    let total = |cols: u16, h: u16| fixed + rows(cols) * h;
-    let first = 2.min(max_cols);
-    let (cols, (w, h)) = (first..=max_cols)
-        .map(|c| (c, shape(c)))
-        .find(|&(c, (_, h))| total(c, h) <= height)
-        .unwrap_or_else(|| {
-            // Nothing fits as shaped: the most columns, squeezed down to the shortest tile.
-            let (w, h) = shape(max_cols);
-            let room = height.saturating_sub(fixed) / rows(max_cols).max(1);
-            (max_cols, (w, h.min(room).max(MIN_H)))
-        });
+    let room = height.saturating_sub(fixed);
+    // How much of a pane `cols` across shows: its tiles' inner width, or as many columns as
+    // their inner height shows of a pane shaped like the real ones, whichever is less.
+    let fit = |cols: u16| {
+        let w = (width - (cols - 1) * GAP) / cols;
+        let h = room / rows(cols).max(1);
+        (h >= MIN_H).then(|| (w.saturating_sub(2) as f32).min(h.saturating_sub(2) as f32 / aspect.max(0.01)))
+    };
+    // The best fit; on a tie, fewer columns (bigger tiles).
+    let best =
+        (1..=max_cols)
+            .filter_map(|c| fit(c).map(|f| (c, f)))
+            .fold(None::<(u16, f32)>, |best, (c, f)| match best {
+                Some((_, b)) if b >= f => best,
+                _ => Some((c, f)),
+            });
+    let (cols, fill) = match best {
+        Some((c, _)) => (c, true),
+        None => (max_cols, false),
+    };
+    let tile_rows = rows(cols).max(1);
+    // Row `i` (counted across groups): the rows share what's left, the first ones a row more.
+    let row_h = |i: u16| match fill {
+        true => room / tile_rows + (i < room % tile_rows) as u16,
+        false => MIN_H,
+    };
+    // `k` tiles across the whole width: the first ones a column wider.
+    let across = |k: u16| {
+        let total = width.saturating_sub((k - 1) * GAP);
+        (0..k)
+            .scan(0, move |x, i| {
+                let w = total / k + (i < total % k) as u16;
+                let r = (*x, w);
+                *x += w + GAP;
+                Some(r)
+            })
+            .collect::<Vec<_>>()
+    };
     let mut g = Grid::default();
-    let mut y = 0;
+    let (mut y, mut row) = (0, 0);
     for (i, &n) in counts.iter().enumerate() {
         if i > 0 {
             y += 1;
         }
         g.headers.push(Rect::new(0, y, width, 1));
         y += 1;
-        for t in 0..n as u16 {
-            let (row, col) = (t / cols, t % cols);
-            g.tiles.push(Rect::new(col * (w + GAP), y + row * h, w, h));
+        let mut left = n as u16;
+        while left > 0 {
+            let k = left.min(cols);
+            let h = row_h(row);
+            for (x, w) in across(k) {
+                g.tiles.push(Rect::new(x, y, w, h));
+            }
+            (y, row, left) = (y + h, row + 1, left - k);
         }
-        y += (n as u16).div_ceil(cols) * h;
     }
     g.height = y;
     g
@@ -269,24 +295,36 @@ mod tests {
     }
 
     #[test]
-    fn a_few_panes_get_big_tiles_two_across() {
+    fn one_pane_fills_the_screen() {
+        let g = grid(&[1], 100, 40, 0.25);
+        assert_eq!(g.headers, vec![Rect::new(0, 0, 100, 1)]);
+        assert_eq!(g.tiles, vec![Rect::new(0, 1, 100, 39)]);
+        assert_eq!(g.height, 40);
+    }
+
+    #[test]
+    fn a_few_panes_fill_the_screen_two_across() {
         // One workspace, three panes, a 100 × 40 area, panes 4 columns per row.
         let g = grid(&[3], 100, 40, 0.25);
         assert_eq!(g.headers, vec![Rect::new(0, 0, 100, 1)]);
-        // Two across: 49 wide each, shaped like a pane (47 inside × 0.25 ≈ 12 rows, plus the box).
-        assert_eq!(g.tiles[0], Rect::new(0, 1, 49, 14));
-        assert_eq!(g.tiles[1], Rect::new(50, 1, 49, 14));
-        assert_eq!(g.tiles[2], Rect::new(0, 15, 49, 14), "the third on the next row");
-        assert_eq!(g.height, 29);
+        // Two across shows the most of each: 50 and 49 wide, the 39 rows shared.
+        assert_eq!(g.tiles[0], Rect::new(0, 1, 50, 20));
+        assert_eq!(g.tiles[1], Rect::new(51, 1, 49, 20));
+        assert_eq!(
+            g.tiles[2],
+            Rect::new(0, 21, 100, 19),
+            "the third alone: the whole width"
+        );
+        assert_eq!(g.height, 40, "to the bottom");
     }
 
     #[test]
     fn more_panes_mean_more_columns_to_fit_one_screen() {
         let g = grid(&[4, 4], 120, 30, 0.25);
-        // Two across would need 1 + 2 rows + 1 + 1 + 2 rows of 16: too tall. Four across fits.
-        assert_eq!(g.tiles[0].width, 29);
-        assert_eq!(g.tiles[3].x, 90);
-        assert!(g.height <= 30, "{}", g.height);
+        // Two or three across leave tiles 6 rows tall; four across, one row each, shows the most.
+        assert_eq!(g.tiles[0].width, 30);
+        assert_eq!(g.tiles[3], Rect::new(91, 1, 29, 14));
+        assert_eq!(g.height, 30);
         // The second group: a blank row, its heading, its tiles.
         let h = g.headers[1];
         assert_eq!(h.y, g.tiles[3].bottom() + 1);
@@ -305,8 +343,8 @@ mod tests {
     #[test]
     fn narrow_screens_have_one_column() {
         let g = grid(&[2], 30, 40, 0.25);
-        assert_eq!(g.tiles[0], Rect::new(0, 1, 30, 9));
-        assert_eq!(g.tiles[1].y, 10);
+        assert_eq!(g.tiles[0], Rect::new(0, 1, 30, 20));
+        assert_eq!(g.tiles[1], Rect::new(0, 21, 30, 19));
     }
 
     #[test]
