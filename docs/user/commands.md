@@ -300,13 +300,14 @@ The focused pane's scrollback in a temporary file, opened at its end in `$VISUAL
 
 ### display-popup
 
-`display-popup [-E] [-w W] [-h H] [-d dir] [-T title] [command]` (alias `popup`)
+`display-popup [-EP] [-w W] [-h H] [-d dir] [-T title] [command]` (alias `popup`)
 
 A terminal floating over everything, running `command` (default: your shell) on the current workspace's machine. Every key goes to it; prefix `x` closes it. One popup at a time.
 
 | Option | Meaning |
 |---|---|
 | `-E` | Close it when the program exits. Without it, it says the program ended and waits for a key. |
+| `-P` | A toggle: the key bound to it hides the popup, its program still running, and shows it again. See [Popups](custom-commands.md#popups). |
 | `-w W`, `-h H` | Width and height: a percentage (`60%`, 1 to 100) or cells (3 or more). Default `80%` each. |
 | `-d dir` | Where it starts. Default: the focused pane's folder. |
 | `-T title` | Its title. Default: the command, else `shell`. |

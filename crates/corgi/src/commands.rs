@@ -121,6 +121,7 @@ pub enum Action {
     PasteBuffer,
     /// A terminal floating over everything, running `cmd` (none: the shell) in `cwd` (none: the
     /// focused pane's); `close`: it goes when the program exits (`-E`), else it waits for a key.
+    /// `toggle` (`-P`): the same command hides it, keeping its program, and brings it back.
     Popup {
         cmd: Option<String>,
         cwd: Option<String>,
@@ -128,6 +129,7 @@ pub enum Action {
         height: Size,
         title: Option<String>,
         close: bool,
+        toggle: bool,
     },
     /// Run a shell line in the background; its first line of output (or its error) is shown.
     RunShell(String),
@@ -567,7 +569,7 @@ pub fn parse(line: &str) -> Result<Action, String> {
         },
         "paste-buffer" | "pasteb" => Action::PasteBuffer,
         "display-popup" | "popup" => {
-            let a = a("whdT", "E")?;
+            let a = a("whdT", "EP")?;
             Action::Popup {
                 width: a
                     .value('w')
@@ -582,6 +584,7 @@ pub fn parse(line: &str) -> Result<Action, String> {
                 cwd: a.value('d'),
                 title: a.value('T'),
                 close: a.has('E'),
+                toggle: a.has('P'),
                 cmd: a.rest_shell(),
             }
         }
@@ -706,8 +709,13 @@ mod tests {
                 height: Size::Cells(20),
                 title: Some("git".into()),
                 close: true,
+                toggle: false,
             }
         );
+        let Action::Popup { cmd, toggle, .. } = parse("display-popup -P -E -w 70% -h 70%").unwrap() else {
+            panic!()
+        };
+        assert_eq!((cmd, toggle), (None, true), "-P: the shell, hidden and shown again");
         let Action::Popup { cmd, width, close, .. } = parse("popup").unwrap() else {
             panic!()
         };

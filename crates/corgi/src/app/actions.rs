@@ -363,12 +363,14 @@ impl App {
                 height,
                 title,
                 close,
+                toggle,
             } => {
                 let machine = self
                     .active()
                     .and_then(|(ws, _)| self.doc.workspace(&ws).and_then(|s| s.machine.clone()));
                 let title = title.or_else(|| cmd.clone()).unwrap_or_else(|| "shell".into());
-                self.open_popup(super::popup::Ask {
+                let ask = super::popup::Ask {
+                    toggle: toggle.then(|| super::popup::toggle_id(&title, cmd.as_deref())),
                     cwd: cwd.or_else(|| self.focused_cwd()),
                     cmd,
                     machine,
@@ -377,7 +379,12 @@ impl App {
                     title,
                     close,
                     tmp: None,
-                });
+                };
+                if ask.toggle.is_some() {
+                    self.toggle_popup(ask);
+                } else {
+                    self.open_popup(ask);
+                }
                 return;
             }
             Action::RunShell(line) => {

@@ -114,12 +114,13 @@ the screen; on `C-b R` it keeps the config it has and says why in the status lin
 `display-popup` (alias `popup`) runs a program in a terminal that floats over everything:
 
 ```
-display-popup [-E] [-w width] [-h height] [-d dir] [-T title] [command]
+display-popup [-EP] [-w width] [-h height] [-d dir] [-T title] [command]
 ```
 
 | Flag | Meaning |
 |---|---|
 | `-E` | Close the popup when the program ends. Without it, the popup stays and its title says `exited (code): any key closes`. |
+| `-P` | Hide it instead: see [Popups you hide and show](#popups-you-hide-and-show). |
 | `-w`, `-h` | Width and height: a percentage of the screen (`60%`, 1 to 100) or cells (3 or more). Default `80%` each. |
 | `-d dir` | The folder to start in. Default: the focused pane's. |
 | `-T title` | The title on its border. Default: the command, or `shell`. |
@@ -131,6 +132,27 @@ Only one popup can be open at a time.
 
 The popup runs on the current workspace's machine. It is a core terminal of its own, not part of
 any window, and corgi removes it when the popup closes.
+
+### Popups you hide and show
+
+With `-P`, the key you bind the popup to toggles it: pressed while the popup is up, it hides the
+popup and its program keeps running; pressed again, the same terminal comes back as you left it.
+A floating shell, like a tmux "floating" session:
+
+```toml
+[[keys.bind]]
+key = "f"
+command = "display-popup -P -E -w 70% -h 70%"
+note = "floating shell"
+```
+
+`C-b f` opens it, and `C-b f` inside it hides it (pressing `C-b` there shows the key in its title).
+A toggle bound in the `root` table works without the prefix. `C-b x` still closes it for good,
+and with `-E` so does its program ending; the next `C-b f` starts a new one.
+
+Each `-P` command, by its title and command line, has its own terminal, one per machine. Pressing
+another `-P` popup's key while one is up swaps them. A hidden popup is kept in core, so it is
+still there after you detach and come back.
 
 ## Shell commands
 

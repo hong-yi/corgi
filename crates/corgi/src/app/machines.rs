@@ -208,6 +208,7 @@ impl App {
                     title,
                     close: false,
                     tmp: None,
+                    toggle: None,
                 });
             }
             MachineVerb::Rename => {
@@ -363,6 +364,7 @@ impl App {
             title: "add a machine".into(),
             close: false,
             tmp: None,
+            toggle: None,
         });
     }
 

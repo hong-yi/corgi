@@ -157,7 +157,7 @@ corgi doesn't read `~/.tmux.conf` and has no importer for it. Copy the bindings 
 | `display-panes` | `displayp` | |
 | `copy-mode` | | `-u` |
 | `paste-buffer` | `pasteb` | |
-| `display-popup` | `popup` | `-E`, `-w`, `-h`, `-d dir`, `-T title`, a command |
+| `display-popup` | `popup` | `-E`, `-w`, `-h`, `-d dir`, `-T title`, a command; `-P` (corgi's: hide and show) |
 | `run-shell` | `run` | a shell line |
 | `display-menu` | `menu` | |
 
