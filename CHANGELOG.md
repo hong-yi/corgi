@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-08
+
 ### Added
 
 - Popups: `display-popup -P` makes a popup you hide and show with the key it's bound to, its program still running while it's hidden, as with a tmux "floating" session. Bind `display-popup -P -E -w 70% -h 70%` to a key for a floating shell.
