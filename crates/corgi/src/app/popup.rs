@@ -1,7 +1,8 @@
 //! Popups (`display-popup`): a terminal floating over everything, its own core terminal (not in
 //! the layout: it has no workspace labels), taking every key until its program exits. `C-b x`
-//! closes it; `C-b C-b` sends the prefix through. Also `run-shell` (a line in the background)
-//! and `edit-scrollback` (`C-b e`: the pane's history in `$EDITOR`, in a popup).
+//! closes it; `C-b C-b` sends the prefix through. A `-P` popup is hidden by its own key instead,
+//! its program still running in core, and the same key shows it again. Also `run-shell` (a line
+//! in the background) and `edit-scrollback` (`C-b e`: the pane's history in `$EDITOR`, in a popup).
 
 use super::*;
 use crate::commands::Size;
@@ -10,6 +11,17 @@ use ratatui::widgets::{Block, Borders, Clear};
 
 /// The label that marks a terminal as a popup's.
 pub const L_POPUP: &str = "corgi.popup";
+/// The label on a `-P` popup's terminal: which command it belongs to (`toggle_id`), so that
+/// command finds it again while it's hidden, even after corgi restarts.
+pub const L_POPUP_TOGGLE: &str = "corgi.popup.toggle";
+
+/// What a `-P` popup is known by: its title and what it runs.
+pub fn toggle_id(title: &str, cmd: Option<&str>) -> String {
+    match cmd {
+        Some(c) => format!("{title}: {c}"),
+        None => title.to_string(),
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct Popup {
@@ -24,6 +36,8 @@ pub(super) struct Popup {
     pub prefix: bool,
     /// A file to remove when it closes (`edit-scrollback`'s).
     pub tmp: Option<std::path::PathBuf>,
+    /// A `-P` popup's `toggle_id`: its key hides it rather than closing it.
+    pub toggle: Option<String>,
 }
 
 /// What `display-popup` asked for, before its terminal exists.
@@ -37,6 +51,7 @@ pub struct Ask {
     pub title: String,
     pub close: bool,
     pub tmp: Option<std::path::PathBuf>,
+    pub toggle: Option<String>,
 }
 
 impl App {
@@ -72,6 +87,9 @@ impl App {
         });
         if let Some(line) = &ask.cmd {
             params["line"] = json!(line);
+        }
+        if let Some(id) = &ask.toggle {
+            params["labels"][L_POPUP_TOGGLE] = json!(id);
         }
         let (c, out) = (self.client.clone(), self.out.clone());
         tokio::spawn(async move {
@@ -113,6 +131,7 @@ impl App {
             exited: None,
             prefix: false,
             tmp: ask.tmp,
+            toggle: ask.toggle,
         });
         self.mode = Mode::Popup;
         // It ended before it was shown.
@@ -133,6 +152,79 @@ impl App {
                 None => "ended: any key closes".into(),
             });
         }
+    }
+
+    /// `display-popup -P`: hide it if it's the one up; else show its hidden terminal (on this
+    /// workspace's machine), or start one. Another `-P` popup that's up is hidden first.
+    pub(super) fn toggle_popup(&mut self, ask: Ask) {
+        let Some(id) = ask.toggle.clone() else {
+            return self.open_popup(ask);
+        };
+        if let Some(p) = &self.popup {
+            if p.toggle.as_ref() == Some(&id) {
+                return self.hide_popup();
+            }
+            if p.toggle.is_none() {
+                self.notify("a popup is open already".into());
+                return;
+            }
+            self.hide_popup();
+        }
+        let mine = |t: &&Terminal| {
+            t.labels.get(L_POPUP_TOGGLE) == Some(&id) && crate::machines::of(&t.address) == ask.machine.as_deref()
+        };
+        // One whose program ended while it was hidden: removed, and a new one started.
+        for t in self.terminals.values().filter(mine).filter(|t| !t.is_live()) {
+            let (c, addr) = (self.client.clone(), t.address.clone());
+            tokio::spawn(async move {
+                let _ = c.call("terminal.rm", json!({"terminal": addr})).await;
+            });
+        }
+        match self.terminals.values().filter(mine).find(|t| t.is_live()).cloned() {
+            Some(t) => self.popup_started(Ok(t), ask),
+            None => self.open_popup(ask),
+        }
+    }
+
+    /// A `-P` popup out of sight: its pane goes, its terminal stays in core for `toggle_popup`.
+    pub(super) fn hide_popup(&mut self) {
+        let Some(p) = self.popup.take() else { return };
+        if let Some(pane) = self.panes.get_mut(&p.addr) {
+            pane.focus(false);
+        }
+        self.panes.remove(&p.addr);
+        if matches!(self.mode, Mode::Popup) {
+            self.mode = Mode::Normal;
+        }
+        self.sync();
+    }
+
+    /// A key bound to a `-P` popup, pressed while a popup has the keys: it runs, hiding this
+    /// popup or swapping it for that one. Other bindings wait until the popup is gone.
+    fn popup_toggle_key(&mut self, table: &str, k: &KeyEvent) -> bool {
+        match self.keymap.lookup(table, k).map(|b| b.action.clone()) {
+            Some(a @ Action::Popup { toggle: true, .. }) => {
+                self.run(a);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The prefix key that hides this `-P` popup, for its title's hint.
+    fn toggle_key(&self, id: &str) -> Option<String> {
+        self.keymap.all().into_iter().find_map(|(table, b)| match &b.action {
+            Action::Popup {
+                toggle: true,
+                title,
+                cmd,
+                ..
+            } if table == "prefix" => {
+                let title = title.as_deref().or(cmd.as_deref()).unwrap_or("shell");
+                (toggle_id(title, cmd.as_deref()) == id).then(|| b.key_text.clone())
+            }
+            _ => None,
+        })
     }
 
     pub(super) fn close_popup(&mut self) {
@@ -165,17 +257,22 @@ impl App {
         if p.exited.is_some() {
             return self.close_popup();
         }
+        let addr = p.addr.clone();
         if std::mem::take(&mut p.prefix) {
             match k.code {
                 KeyCode::Char('x') => return self.close_popup(),
                 _ if prefix => {}
-                _ => return,
+                _ => {
+                    self.popup_toggle_key("prefix", &k);
+                    return;
+                }
             }
         } else if prefix {
             p.prefix = true;
             return;
+        } else if self.popup_toggle_key("root", &k) {
+            return;
         }
-        let addr = p.addr.clone();
         if let (Some(key), Some(pane)) = (input::to_vt(&k), self.panes.get_mut(&addr)) {
             let bytes = pane.vt.encode_key(&key);
             pane.input(&bytes);
@@ -201,7 +298,10 @@ impl App {
         if let Some(e) = &pop.exited {
             title.push_str(&format!("· {e} "));
         } else if pop.prefix {
-            title.push_str("· x closes, C-b sends C-b ");
+            match pop.toggle.as_deref().and_then(|id| self.toggle_key(id)) {
+                Some(key) => title.push_str(&format!("· {key} hides, x closes, C-b sends C-b ")),
+                None => title.push_str("· x closes, C-b sends C-b "),
+            }
         }
         let addr = pop.addr.clone();
         f.render_widget(Clear, outer);
@@ -296,6 +396,7 @@ impl App {
             title: format!("scrollback of {}", self.pane_name(&pane)),
             close: true,
             tmp: Some(file),
+            toggle: None,
         });
     }
 }

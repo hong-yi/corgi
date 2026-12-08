@@ -2056,6 +2056,90 @@ fn popups_run_shell_and_the_scrollback_in_an_editor() {
 }
 
 #[test]
+fn a_toggled_popup_hides_and_comes_back() {
+    let Some(core) = Core::start("tg") else { return };
+    core.config(
+        "[sidebar]\nmode = \"hidden\"\n\n[[keys.bind]]\nkey = \"f\"\ncommand = \"display-popup -P -E -w 60% -h 10\"\n",
+    );
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    let bar = |h: &Corgi| h.screen()[ROWS as usize - 1].clone();
+    let pause = || std::thread::sleep(Duration::from_millis(300));
+    let badge = |h: &Corgi, want: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !bar(h).contains(want) {
+            assert!(Instant::now() < end, "{want}: {:?}\n{}", bar(h), h.screen().join("\n"));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let terminals = |n: usize| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while live(&core).len() != n {
+            assert!(Instant::now() < end, "{} terminals, not {n}", live(&core).len());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    // C-b f: a shell in a popup; something to find again.
+    h.typ("\x02f");
+    badge(&h, " POPUP ");
+    pause();
+    h.typ("echo kept-$((40+2))\r");
+    h.wait_for("kept-42", 10);
+    // The prefix's hint names the key that hides it.
+    h.typ("\x02");
+    h.wait_for("f hides", 10);
+
+    // f again (after that prefix): hidden, its shell still running.
+    h.typ("f");
+    badge(&h, " NORMAL ");
+    let end = Instant::now() + Duration::from_secs(10);
+    while h.screen().iter().any(|l| l.contains("kept-42")) {
+        assert!(Instant::now() < end, "still shown:\n{}", h.screen().join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    terminals(2);
+
+    // C-b f: the same shell back, with what it showed.
+    h.typ("\x02f");
+    badge(&h, " POPUP ");
+    h.wait_for("kept-42", 10);
+    terminals(2);
+
+    // Hidden, then detached: a new corgi finds it in core.
+    pause();
+    h.typ("\x02f");
+    badge(&h, " NORMAL ");
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    pause();
+    h.typ("\x02f");
+    badge(&h, " POPUP ");
+    h.wait_for("kept-42", 10);
+    terminals(2);
+
+    // -E: its shell ending closes it for good; the next C-b f starts a new one.
+    pause();
+    h.typ("exit\r");
+    badge(&h, " NORMAL ");
+    terminals(1);
+    h.typ("\x02f");
+    badge(&h, " POPUP ");
+    terminals(2);
+    pause();
+    assert!(!h.screen().iter().any(|l| l.contains("kept-42")), "a new shell");
+    h.typ("\x02x");
+    badge(&h, " NORMAL ");
+    terminals(1);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
+#[test]
 fn worktrees_listed_opened_grouped_and_removed() {
     let Some(core) = Core::start("wl") else { return };
     if Command::new("git").arg("--version").output().is_err() {

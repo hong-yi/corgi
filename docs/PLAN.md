@@ -388,7 +388,7 @@ layouts.
   - Fixed on the way: the slow tick (branches) ran only when the main loop had a quiet moment, which a busy session might not give it.
   - Still: remote workspaces' grouping (the tick reads local git only).
 - [x] Popups and custom commands, as commands you bind with `[[keys.bind]]` (no separate `[[keys.command]]`):
-  - `display-popup [-E] [-w W] [-h H] [-d dir] [-T title] [cmd]` (`app/popup.rs`): its own core terminal (`terminal.run`, labelled `corgi.popup`, never in the layout), centred over everything, every key to it; `-E` closes it when the program ends, else it says so and a key closes it; `C-b x` closes it, `C-b C-b` sends the prefix; the terminal is removed after. POPUP badge.
+  - `display-popup [-E] [-w W] [-h H] [-d dir] [-T title] [cmd]` (`app/popup.rs`): its own core terminal (`terminal.run`, labelled `corgi.popup`, never in the layout), centred over everything, every key to it; `-E` closes it when the program ends, else it says so and a key closes it; `C-b x` closes it, `C-b C-b` sends the prefix; the terminal is removed after. POPUP badge. `-P`: its own key hides it (the terminal stays in core, labelled `corgi.popup.toggle`) and shows it again.
   - `run-shell <line>`: in the background on the workspace's machine (`machine.exec`), its first line of output (or its error) in the status line.
   - `split-window <cmd>` / `new-window <cmd>` for a pane or window running something.
   - Shell commands keep their quoting (`sh -c 'a; b'`).
