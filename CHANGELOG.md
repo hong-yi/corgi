@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Changed
+
+- Exposé: the tiles fill the screen. corgi picks the number of columns that shows the most of each pane, one pane gets the whole screen, and a workspace's last row stretches across; before, tiles were pane-shaped and at most half the width, leaving the rest of the screen empty.
+
 ## [0.1.11] - 2026-12-08
 
 ### Added
