@@ -16,17 +16,11 @@ fn color(c: Option<Rgb>) -> Color {
 /// Copy an emulator frame into `area`, clipped to whichever is smaller.
 /// Returns the cursor position in screen coordinates, if visible inside `area`.
 pub fn draw_frame(buf: &mut Buffer, area: Rect, frame: &Frame) -> Option<Position> {
-    draw_frame_from(buf, area, frame, 0)
-}
-
-/// [`draw_frame`] from the frame's row `top` down, for a part of a screen (the exposé's tiles).
-pub fn draw_frame_from(buf: &mut Buffer, area: Rect, frame: &Frame, top: u16) -> Option<Position> {
-    let top = top.min(frame.rows);
     let w = area.width.min(frame.cols);
-    let h = area.height.min(frame.rows - top);
+    let h = area.height.min(frame.rows);
     for y in 0..h {
         for x in 0..w {
-            let src = frame.cell(x, top + y);
+            let src = frame.cell(x, y);
             let Some(dst) = buf.cell_mut((area.x + x, area.y + y)) else {
                 continue;
             };
@@ -61,16 +55,7 @@ pub fn draw_frame_from(buf: &mut Buffer, area: Rect, frame: &Frame, top: u16) ->
         }
     }
     let c = frame.cursor?;
-    (c.x < w && c.y >= top && c.y - top < h).then(|| Position::new(area.x + c.x, area.y + c.y - top))
-}
-
-/// The lowest row with something on it: text, or the cursor. 0 for an empty screen.
-pub fn last_used_row(frame: &Frame) -> u16 {
-    let text = (0..frame.rows)
-        .rev()
-        .find(|&y| (0..frame.cols).any(|x| !frame.cell(x, y).text.trim().is_empty()))
-        .unwrap_or(0);
-    frame.cursor.map_or(text, |c| text.max(c.y))
+    (c.x < w && c.y < h).then(|| Position::new(area.x + c.x, area.y + c.y))
 }
 
 /// A `w × h` box in the middle of `area`, shrunk to fit if `area` is smaller.
@@ -118,21 +103,6 @@ mod tests {
         assert_eq!(buf[(4, 1)].symbol(), " ");
         assert_eq!(buf[(5, 1)].symbol(), "z");
         assert_eq!(cursor, Some(Position::new(6, 1)));
-    }
-
-    #[test]
-    fn draws_from_a_row_and_finds_the_last_used_one() {
-        let mut vt = Vt::new(6, 6).unwrap();
-        vt.write(b"a\r\nb\r\nc\r\nd");
-        let frame = vt.frame().unwrap();
-        assert_eq!(last_used_row(frame), 3);
-        let mut buf = Buffer::empty(Rect::new(0, 0, 6, 2));
-        let cursor = draw_frame_from(&mut buf, Rect::new(0, 0, 6, 2), frame, 2);
-        assert_eq!(buf[(0, 0)].symbol(), "c");
-        assert_eq!(buf[(0, 1)].symbol(), "d");
-        assert_eq!(cursor, Some(Position::new(1, 1)), "the cursor, moved up with the rows");
-        let none = draw_frame_from(&mut buf, Rect::new(0, 0, 6, 2), frame, 0);
-        assert_eq!(none, None, "the cursor's row isn't shown");
     }
 
     #[test]

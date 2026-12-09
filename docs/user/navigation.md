@@ -98,41 +98,6 @@ Below the tree, "+ New workspace…" opens the New Workspace dialog. Move past t
 press `End`) to reach it. When the filter matches nothing, the cursor is already there, and the
 dialog starts with the filter as the workspace's name.
 
-## Exposé: every pane at once
-
-| What | tmux preset | herdr preset | Command |
-|---|---|---|---|
-| Every pane of every window, by workspace | `C-b E` | `C-b E` | `expose` |
-
-The exposé fills the screen with a tile for each pane, in every window of every workspace, grouped
-under a heading per workspace (its number, the agents' state, its name, branch and machine, and how
-many panes). Each tile is that pane's screen, live: the bottom of it, where the prompt or the
-latest output is, as much as fits. Its title is the window's index (and name, if it has one) and
-what the pane runs or what its agent says it's doing; `*` marks the pane you're in. A waiting
-agent's tile has a border in the theme's waiting colour, a finished one in its done colour, and
-the tile under the cursor a thick one. The badge says CHOOSE.
-
-The tiles fill the screen. corgi picks the number of columns that shows the most of each pane
-(one pane gets the whole screen), and a workspace's last row stretches across the full width.
-With too many for one screen, the tiles keep a minimum height and the exposé scrolls. A tile
-shows its pane at the pane's own size, so a tile bigger than its pane has room to spare.
-
-| Key | Does |
-|---|---|
-| `←` `→`, `h` `l` | Previous / next tile, in order (past a row's end to the next row). |
-| `↑` `↓`, `k` `j` | The tile above / below, across workspaces. |
-| `Tab` / `S-Tab` | The next workspace's first tile / this one's first (then the one before). |
-| `1`–`9` | The first tile of workspace 1–9. |
-| `Home` `g` / `End` `G` | First / last tile. |
-| `Enter`, `Space` | Go to that pane (its workspace and window too). |
-| `Esc`, `q`, `C-c`, `C-g` | Close, staying where you were. |
-
-With the mouse, click a tile to go to its pane, and use the wheel to scroll.
-
-corgi attaches only the panes on screen. While it's up, the exposé also attaches the panes whose
-tiles are in view, at the size they already have, so looking doesn't resize them. Their bells and notifications are
-left to core's events, as when they're out of sight.
-
 ## Jumping to agents
 
 | What | tmux preset | herdr preset | Command |

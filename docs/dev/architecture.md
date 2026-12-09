@@ -53,10 +53,10 @@ Inside `crates/corgi/src`:
 - `app/`: the `App` and its loop. `mod.rs` holds state, `Msg`, the loop, connection handling, spawning and pane
   geometry; `actions.rs` runs an `Action`; `keyboard.rs` routes keys by `Mode`; `draw.rs` draws; the other files
   are one feature each (`dialogs`, `menus`, `copymode`, `popup`, `worktrees`, `machines`, `usage`, `notify`,
-  `paste`, `mouse`, `narrow`, `expose`).
+  `paste`, `mouse`, `narrow`).
 - `pane.rs`: one pane, its `Vt` and its attach stream.
 - Pure modules beside `app/`: `layout.rs`, `model.rs`, `keys.rs`, `commands.rs`, `form.rs`, `menu.rs`, `copy.rs`,
-  `chooser.rs`, `expose.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`, `toast.rs`, `keyhints.rs`, `keylist.rs`,
+  `chooser.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`, `toast.rs`, `keyhints.rs`, `keylist.rs`,
   `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`.
 - IO helpers: `term.rs` (the host terminal guard), `display.rs` (host colour query), `persist.rs` (local files),
   `process.rs` (bounded program runs), `usage_sources.rs`, `clipboard.rs`, `host_notify.rs`, `paths.rs`.
@@ -132,12 +132,6 @@ targets in `App::hits` for the mouse. ratatui diffs the buffer, so only changed 
 panes of the visible window (and the popup), resizes each to its rectangle, sets focus, and attaches panes that are
 `Offline` when the line is up and their machine isn't down. Panes in other windows are dropped, which detaches them;
 they attach again when shown, and core's first paint restores their screen.
-
-The exposé (`Mode::Expose`, `app/expose.rs`) is the one exception: while it's up, `sync` also keeps a `Pane` for
-each tile in view from another window (`App::expose_in_view`). These are marked `peek`: attached with
-`resumed: true` at the terminal's own size from its record (`App::peek_size`), so looking doesn't resize it, never
-focused, and their bells and notifications are dropped (core's events report them, as for any pane out of sight).
-Closing the exposé or scrolling a tile out of view detaches them on the next `sync`.
 
 ## Deciding code stays separate from IO
 

@@ -152,8 +152,6 @@ enum Mode {
     Repeat(Instant),
     /// The tree chooser dialog.
     Chooser(crate::chooser::Chooser),
-    /// Every pane at once (`C-b E`).
-    Expose(crate::expose::Expose),
     /// A key table other than the prefix's (`switch-client -T resize`), until Esc.
     Table(String),
     /// Every key binding (`C-b ?`).
@@ -433,12 +431,7 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
     while !app.quit {
         if dirty && last_draw.elapsed() >= FRAME {
             term::draw(&mut tui, |f| app.draw(f))?;
-            // Every pane's bell is taken; one only peeked at in the exposé doesn't ring.
-            let mut rang = false;
-            for p in app.panes.values_mut() {
-                rang |= p.vt.take_bell() && !p.peek;
-            }
-            if rang {
+            if app.panes.values_mut().any(|p| p.vt.take_bell()) {
                 term::bell();
             }
             app.update_title();
@@ -679,7 +672,7 @@ impl App {
                         p.output(&b);
                         p.used(b.len());
                         let notes = p.vt.take_notifications();
-                        if !notes.is_empty() && !p.peek {
+                        if !notes.is_empty() {
                             self.pane_notifications(&pane, notes);
                         }
                     }
@@ -1040,46 +1033,8 @@ impl App {
             .collect();
         // A popup's pane isn't in the layout, but stays while it's up.
         let popup = self.popup.as_ref().map(|p| p.addr.clone());
-        // The exposé's tiles in view, from other windows: attached while it's up.
-        let peeks: Vec<(String, (u16, u16), bool)> = self
-            .expose_in_view()
-            .into_iter()
-            .filter(|id| !visible.contains(id))
-            .map(|id| {
-                let (size, down) = (self.peek_size(&id), self.down_machine(&id).is_some());
-                (id, size, down)
-            })
-            .collect();
         self.panes
-            .retain(|id, _| visible.contains(id) || popup.as_ref() == Some(id) || peeks.iter().any(|(p, ..)| p == id));
-        for (id, size, down) in &peeks {
-            let p = match self.panes.entry(id.clone()) {
-                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::hash_map::Entry::Vacant(e) => match Pane::new(id.clone(), *size) {
-                    Ok(p) => e.insert(p),
-                    Err(err) => {
-                        tracing::error!("pane {id}: {err}");
-                        continue;
-                    }
-                },
-            };
-            p.peek = true;
-            if let Err(e) = p.resize(*size) {
-                tracing::warn!("resize {id}: {e}");
-            }
-            if p.record.is_none() {
-                p.record = self.terminals.get(id).cloned();
-            }
-            p.focus(false);
-            if self.myself.as_deref() == Some(id.as_str()) {
-                p.state = State::Myself;
-                continue;
-            }
-            if p.state == State::Offline && self.conn == Conn::Up && !down {
-                // Resumed: looking doesn't take the terminal's size.
-                p.attach(&self.client, self.display.as_ref(), true, self.out.clone());
-            }
-        }
+            .retain(|id, _| visible.contains(id) || popup.as_ref() == Some(id));
         for (id, r) in &rects {
             let size = (r.width.max(1), r.height.max(1));
             if !self.panes.contains_key(id) {
@@ -1094,7 +1049,6 @@ impl App {
                 }
             }
             let p = self.panes.get_mut(id).unwrap();
-            p.peek = false;
             if let Err(e) = p.resize(size) {
                 tracing::warn!("resize {id}: {e}");
             }
@@ -1557,11 +1511,6 @@ impl App {
                 if matches!(self.mode, Mode::Normal) && self.sidebar_focus.is_none() && self.mouse_to_program(m) {
                     return;
                 }
-                // The exposé has the mouse to itself.
-                if let Mode::Expose(_) = self.mode {
-                    self.expose_mouse(m);
-                    return;
-                }
                 // Right-click: the action menu for what's under it.
                 if let MouseEventKind::Down(MouseButton::Right) = m.kind {
                     self.right_click(at);
@@ -1637,7 +1586,6 @@ mod actions;
 mod copymode;
 mod dialogs;
 mod draw;
-mod expose;
 mod keyboard;
 mod machines;
 mod menus;

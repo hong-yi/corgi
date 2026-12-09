@@ -59,7 +59,6 @@ The demos are recorded from corgi itself (`just demos`), each on a scratch core 
 
 **And more.**
 
-- `C-b E`, the exposé: every pane of every window at once, live, grouped by workspace; Enter goes to one.
 - `C-b W`, worktrees: open, make and remove the repository's git worktrees, each a workspace of its own
   ([Worktrees](docs/user/worktrees.md)).
 - `C-b M`, machines: workspaces on other machines that your core reaches over ssh, beside your local ones

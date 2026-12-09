@@ -235,13 +235,6 @@ The next or previous workspace, wrapping round. Also `switch-client -n` / `-p`.
 
 The tree chooser, at the current window; with `-s`, at the current workspace. `-w` is accepted and ignored.
 
-### expose
-
-`expose`
-
-Every pane of every window, in tiles grouped by workspace, each showing its screen. See
-[navigation](navigation.md#exposé-every-pane-at-once).
-
 ## Agents
 
 ### next-agent
@@ -440,7 +433,6 @@ Reads the config file again (the one corgi started with). With a path (`~` works
 | `copy-mode` | |
 | `detach-client` | `detach` |
 | `dialog` | |
-| `expose` | |
 | `display-menu` | `menu`, `menu-display` |
 | `display-panes` | `displayp` |
 | `display-popup` | `popup` |
