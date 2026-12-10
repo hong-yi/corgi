@@ -34,9 +34,6 @@ pub struct Pane {
     pub title: Option<String>,
     /// Size as laid out on screen.
     pub size: (u16, u16),
-    /// Shown only in a tile of the exposé, not in the layout: kept at core's size, and its
-    /// bells and notifications are left to the events (as for any pane out of sight).
-    pub peek: bool,
     epoch: u64,
     task: Option<JoinHandle<()>>,
     focused: bool,
@@ -56,7 +53,6 @@ impl Pane {
             record: None,
             title: None,
             size,
-            peek: false,
             epoch: 0,
             task: None,
             owed: 0,

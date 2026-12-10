@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Removed
+
+- Exposé (`C-b E`, `expose`), added in 0.1.10. `C-b E` is unbound again, and `expose` is an unknown command: a `[[keys.bind]]` entry that runs it is now an error. The tree chooser (`C-b w`) still lists every workspace, window and pane.
+
 ## [0.1.12] - 2026-12-08
 
 ### Changed
