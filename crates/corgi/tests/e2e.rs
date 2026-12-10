@@ -451,7 +451,14 @@ fn windows_splits_and_layout_survive_a_restart_of_corgi() {
         assert!(Instant::now() < end, "no zoom flag: {:?}", h.screen()[0]);
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(!h.screen()[1..].iter().any(|l| l.contains('│')), "zoomed: one pane");
+    // (The zoom strip, which lists both panes, has `│`s of its own.)
+    let s = h.screen();
+    assert!(s.iter().any(|l| l.contains('◫')), "the zoom strip:\n{}", s.join("\n"));
+    assert!(
+        !s[1..].iter().filter(|l| !l.contains('◫')).any(|l| l.contains('│')),
+        "zoomed: one pane\n{}",
+        s.join("\n")
+    );
     h.typ("\x02z");
     h.wait_for("│", 5);
     assert_eq!(live(&core).len(), 3);
@@ -1106,6 +1113,77 @@ fn notifications_toast_inside_corgi_and_reach_the_host() {
     h.typ("echo LEFT-$((3+3))\r");
     let s = h.wait_for("LEFT-6", 10);
     assert!(s.iter().find_map(|l| l.find("LEFT-6")).unwrap() < (COLS / 2) as usize);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
+#[test]
+fn a_zoomed_pane_lists_its_windows_panes_above_it() {
+    let Some(core) = Core::start("zs") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    h.typ("echo LEFT-$((1+1))\r");
+    h.wait_for("LEFT-2", 10);
+    // Split: the new pane, on the right, has the keys.
+    h.typ("\x02%");
+    let end = Instant::now() + Duration::from_secs(10);
+    while live(&core).len() != 2 {
+        assert!(Instant::now() < end, "split");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    h.typ("echo RIGHT-$((2+2))\r");
+    h.wait_for("RIGHT-4", 10);
+    let strip = |s: &[String]| s.iter().position(|l| l.contains("◫") && l.contains("zoomed"));
+    assert!(strip(&h.screen()).is_none(), "no strip while split");
+
+    // C-b z: the right pane fills the window, under a strip naming both panes, 1 lit.
+    h.typ("\x02z");
+    let end = Instant::now() + Duration::from_secs(5);
+    let (s, row) = loop {
+        let s = h.screen();
+        if let Some(row) = strip(&s)
+            && !s.iter().any(|l| l.contains("LEFT-2"))
+        {
+            break (s, row);
+        }
+        assert!(Instant::now() < end, "zoomed, with its strip:\n{}", s.join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let line = &s[row];
+    let zero = line.find(" 0 ").unwrap_or_else(|| panic!("pane 0 listed: {line:?}"));
+    assert!(
+        line.find(" 1 ").is_some_and(|one| one > zero),
+        "pane 1 after it: {line:?}"
+    );
+    assert!(s.iter().any(|l| l.contains("RIGHT-4")), "the zoomed pane shows");
+    assert!(s.iter().skip(row + 1).any(|l| l.contains("RIGHT-4")), "under the strip");
+
+    // C-b q numbers the zoomed pane as the strip does: 1, not 0.
+    h.typ("\x02q");
+    h.wait_for(" 1 ", 5);
+    std::thread::sleep(Duration::from_millis(100));
+    h.typ("\x1b");
+    std::thread::sleep(Duration::from_millis(300));
+
+    // A click on pane 0 in the strip: the zoom ends, and pane 0 has the keys.
+    let col = line[..zero].chars().count() + 2;
+    h.typ(&format!("\x1b[<0;{col};{r}M\x1b[<0;{col};{r}m", r = row + 1));
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let s = h.screen();
+        if strip(&s).is_none() && s.iter().any(|l| l.contains("LEFT-2") && l.contains("RIGHT-4")) {
+            break;
+        }
+        assert!(Instant::now() < end, "back to the split:\n{}", s.join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    h.typ("echo BACK-$((3+3))\r");
+    let s = h.wait_for("BACK-6", 10);
+    let at = s.iter().find_map(|l| l.find("BACK-6")).unwrap();
+    assert!(at < (COLS / 2) as usize, "typed into the left pane");
     h.typ("\x02d");
     assert_eq!(h.wait_exit(5), 0);
 }
