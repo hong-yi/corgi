@@ -346,9 +346,9 @@ fn demo_keys() {
     pause(1200);
     r.typ("echo split down\r");
     pause(1200);
-    // Zoom, and back.
+    // Zoom: the strip lists the window's panes. And back.
     r.key("\x02z");
-    pause(1800);
+    pause(2800);
     r.key("\x02z");
     pause(1200);
     // A new window.
@@ -406,7 +406,7 @@ sleep 600
     pause(800);
     r.typ("git status --short\r");
     // It needs you: a toast, a red dot. C-b a goes to it.
-    r.wait_for("1 waiting", 20);
+    r.wait_for("Run the tests?", 20);
     pause(3000);
     r.key("\x02");
     pause(300);
@@ -418,7 +418,7 @@ sleep 600
     pause(300);
     r.key("0");
     // It finished while you were elsewhere: a toast, a green dot.
-    r.wait_for("1 done", 15);
+    r.wait_for("Fixed the off-by-one", 15);
     pause(3500);
     r.save("agents", "corgi: agents report their status");
     r.quit();

@@ -244,6 +244,7 @@ impl App {
         // The solid pill marks the pane your keys go to: none while they go elsewhere.
         let lit = if keys_here { focus.as_str() } else { "" };
         self.draw_pane_titles(f.buffer_mut(), lit, pane_box);
+        self.draw_zoom_strip(f.buffer_mut());
         let at = self.config.notifications.position;
         self.hits.toasts = self.toasts.render(body, at, f.buffer_mut(), &theme);
         if self.loaded && rects.is_empty() {
@@ -293,8 +294,14 @@ impl App {
                 self.mode = Mode::Keys(kl);
             }
             Mode::Panes(until) if std::time::Instant::now() < *until => {
-                // tmux's display-panes: each pane's number, big enough to read at a glance.
-                for (i, (_, r)) in rects.iter().enumerate() {
+                // tmux's display-panes: each pane's number (its place in the window, as
+                // select-pane and the zoom strip count), big enough to read at a glance.
+                let order: Vec<String> = self
+                    .window()
+                    .map(|w| w.root.panes().into_iter().cloned().collect())
+                    .unwrap_or_default();
+                for (id, r) in &rects {
+                    let i = order.iter().position(|p| p == id).unwrap_or(0);
                     let label = format!(" {i} ");
                     let style = Style::new()
                         .bg(theme.mode_prefix)
@@ -624,6 +631,30 @@ impl App {
             }
             .render(buf, r.x + 1, r.y - 1, r.width.saturating_sub(2), &self.theme);
         }
+    }
+
+    /// Over a zoomed pane: every pane in its window, the shown one lit.
+    fn draw_zoom_strip(&mut self, buf: &mut ratatui::buffer::Buffer) {
+        self.hits.strip.clear();
+        let (Some(area), Some(w)) = (self.zoom_strip(), self.window()) else {
+            return;
+        };
+        let ids: Vec<String> = w.root.panes().into_iter().cloned().collect();
+        let entries: Vec<crate::zoom_strip::Entry> = ids
+            .iter()
+            .map(|id| crate::zoom_strip::Entry {
+                name: self.pane_summary(id),
+                glyph: self.terminals.get(id).and_then(status::agent).map(|a| {
+                    (
+                        status::glyph(a, self.config.ui.indicators),
+                        status::color(a, &self.theme),
+                    )
+                }),
+                shown: *id == w.focus,
+            })
+            .collect();
+        let hits = crate::zoom_strip::render(&entries, area, buf, &self.theme);
+        self.hits.strip = hits.into_iter().map(|(r, i)| (r, ids[i].clone())).collect();
     }
 
     /// Whether a pane on screen has a working agent: its circle spins, so redraw now and then.

@@ -57,7 +57,7 @@ Inside `crates/corgi/src`:
 - `pane.rs`: one pane, its `Vt` and its attach stream.
 - Pure modules beside `app/`: `layout.rs`, `model.rs`, `keys.rs`, `commands.rs`, `form.rs`, `menu.rs`, `copy.rs`,
   `chooser.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`, `toast.rs`, `keyhints.rs`, `keylist.rs`,
-  `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`.
+  `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`, `zoom_strip.rs`.
 - IO helpers: `term.rs` (the host terminal guard), `display.rs` (host colour query), `persist.rs` (local files),
   `process.rs` (bounded program runs), `usage_sources.rs`, `clipboard.rs`, `host_notify.rs`, `paths.rs`.
 

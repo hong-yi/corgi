@@ -529,6 +529,18 @@ impl App {
         if self.click_toast(at) {
             return true;
         }
+        // The zoom strip: another pane ends the zoom and goes to it, as moving to it does.
+        if let Some((_, id)) = self.hits.strip.iter().find(|(r, _)| r.contains(at)).cloned() {
+            if let Some(w) = self.window_mut()
+                && w.focus != id
+            {
+                w.zoomed = false;
+                w.set_focus(&id);
+                self.dirty = true;
+            }
+            self.sync();
+            return true;
+        }
         if let Some((_, hit)) = self.hits.tabs.iter().find(|(r, _)| r.contains(at)).cloned() {
             match hit {
                 TabHit::Window(id) => {

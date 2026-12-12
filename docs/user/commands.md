@@ -175,7 +175,8 @@ Names the focused pane. The name is stored on its core terminal (`corgi.name`), 
 
 `display-panes` (alias `displayp`)
 
-Shows each pane's number for 1 second; a digit focuses that pane.
+Shows each pane's number for 1 second; a digit focuses that pane. Panes are numbered from 0 in
+the window's order, the same while one is zoomed.
 
 ## Workspaces
 

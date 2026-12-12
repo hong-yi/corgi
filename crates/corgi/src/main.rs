@@ -39,6 +39,7 @@ mod usage;
 mod usage_sources;
 mod worktree;
 mod worktrees;
+mod zoom_strip;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;

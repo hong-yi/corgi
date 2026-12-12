@@ -506,7 +506,7 @@ Badge `CHOOSE`. The keys that act on a machine work only when there is one.
 
 ### Pane numbers (`C-b q`)
 
-Each pane's number shows for 1 second (badge `PANES`). A digit focuses that pane (numbered from 0); any other key puts the numbers away.
+Each pane's number shows for 1 second (badge `PANES`). A digit focuses that pane (numbered from 0, in the window's order, as the zoom strip numbers them); any other key puts the numbers away.
 
 ### Popups (`display-popup`, `C-b e`)
 

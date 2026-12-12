@@ -86,6 +86,18 @@ A zoomed pane fills the window, and its tab shows `Z`. Zoom needs more than one 
 another pane by direction or with next / previous pane, splitting, or choosing a layout ends the
 zoom. `C-b ;` (last pane) keeps it: the other pane is shown zoomed instead.
 
+While zoomed, a strip over the pane lists every pane in the window, so you can see what's there
+while one fills it:
+
+```
+ ◫ 0 nvim │ 1 zsh │ 2 ● Fixing a bug                                    zoomed
+```
+
+Each pane is numbered as `C-b q` numbers it, then named as its tab is (an agent by what it says it's
+doing), with its agent's state. The pane on screen is lit. Click another to end the zoom and go to
+it. In a narrow window the names are cut short, and panes that still don't fit are counted at the
+end (`+2`). The narrow layout, which shows one pane at a time anyway, has no strip.
+
 ## Preset layouts
 
 | What | tmux preset | herdr preset | Command |

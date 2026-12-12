@@ -5,6 +5,14 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Panes: a zoomed pane (`C-b z`) has a strip over it listing every pane in its window, numbered, named and with its agent's state, the one on screen lit. Click one to end the zoom and go to it.
+
+### Fixed
+
+- Panes: `C-b q` numbers a zoomed pane by its place in the window, as the digit that picks it does; it always said `0`.
+
 ## [0.2.0] - 2026-12-11
 
 ### Removed

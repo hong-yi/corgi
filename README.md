@@ -36,7 +36,8 @@ windows, an unnamed one going by what its agent is doing. When Claude Code or Co
 ## See it
 
 **Keys, splits and windows.** `C-b` shows every key you can press next; `%` and `"` split, `z` zooms,
-`c` makes a window.
+`c` makes a window. A zoomed pane has a strip over it listing every pane in the window, numbered and with
+their agents' state; click one to go to it.
 
 ![corgi: the key hints, splits, zoom and a new window](docs/assets/demos/keys.gif)
 
@@ -97,7 +98,7 @@ C-b       show the keys you can press next (Esc cancels)
 C-b c     new window
 C-b %     split the pane right   (C-b " splits down)
 C-b ←→    move between panes
-C-b z     zoom the pane
+C-b z     zoom the pane (a strip lists them all)
 C-b ?     every key, searchable
 C-b d     detach: corgi exits, everything keeps running
 ```

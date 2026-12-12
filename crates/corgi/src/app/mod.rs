@@ -55,6 +55,8 @@ struct Hits {
     sidebar: Vec<(Rect, crate::sidebar::Hit)>,
     /// Toasts, and the pane each is about.
     toasts: Vec<(Rect, crate::toast::Toast)>,
+    /// The zoom strip's panes.
+    strip: Vec<(Rect, String)>,
 }
 
 /// What a new terminal is for, decided before it exists.
@@ -928,10 +930,24 @@ impl App {
         let t = self.tiling();
         // Narrow: one pane at a time, as if zoomed.
         if w.zoomed || self.narrow {
-            vec![(w.focus.clone(), t.area)]
+            let mut area = t.area;
+            // Zoomed: under the strip of the window's panes.
+            if self.zoom_strip().is_some() {
+                area = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
+            }
+            vec![(w.focus.clone(), area)]
         } else {
             w.root.geometry_with(t.area, t.sep).0
         }
+    }
+
+    /// The row over a zoomed pane for the strip of its window's panes (not in the narrow
+    /// layout, which has its own header, nor where there's no room).
+    pub(super) fn zoom_strip(&self) -> Option<Rect> {
+        let w = self.window()?;
+        let a = self.tiling().area;
+        (w.zoomed && !self.narrow && w.root.panes().len() > 1 && a.height >= 4 && a.width >= 10)
+            .then(|| Rect::new(a.x, a.y, a.width, 1))
     }
 
     /// Where the visible panes go.
