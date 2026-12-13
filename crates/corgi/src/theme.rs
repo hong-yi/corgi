@@ -14,6 +14,8 @@ pub struct Theme {
     /// The active window tab and selections.
     pub accent: Color,
     pub accent_fg: Color,
+    /// The background of the other window tabs: the surface a step toward the text (`raised`), unless set.
+    pub tab: Color,
     /// The workspace badge.
     pub badge: Color,
     pub badge_fg: Color,
@@ -60,6 +62,7 @@ const fn palette(
         surface: rgb(surface),
         accent: rgb(accent),
         accent_fg: rgb(on_accent),
+        tab: rgb(surface),
         badge: rgb(badge),
         badge_fg: rgb(on_accent),
         prefix: rgb(prefix),
@@ -89,7 +92,7 @@ pub const NAMES: [&str; 7] = [
 ];
 
 pub fn builtin(name: &str) -> Option<Theme> {
-    Some(match name {
+    let mut t = match name {
         "catppuccin-mocha" => palette(
             0xcdd6f4, 0x7f849c, 0x181825, 0x89b4fa, 0x11111b, 0xcba6f7, 0xf9e2af, 0x45475a, 0xa6e3a1, 0xf9e2af,
             0xf38ba8, 0x94e2d5,
@@ -121,6 +124,7 @@ pub fn builtin(name: &str) -> Option<Theme> {
             surface: Color::Reset,
             accent: Color::Blue,
             accent_fg: Color::Black,
+            tab: Color::Reset,
             badge: Color::Magenta,
             badge_fg: Color::Black,
             prefix: Color::Yellow,
@@ -138,7 +142,31 @@ pub fn builtin(name: &str) -> Option<Theme> {
             rounded: false,
         },
         _ => return None,
-    })
+    };
+    t.tab = raised(t.surface, t.fg, None);
+    Some(t)
+}
+
+/// A step from `surface` toward `fg`: a tenth of the way, enough for an inactive tab to read as a block without
+/// competing with the active one. The terminal theme's surface is the terminal's own background, which only the
+/// display query knows (`host_bg`); with no text colour to go toward, it's lightened, or darkened when light.
+/// With no background known there's nothing to step from: the surface itself.
+fn raised(surface: Color, fg: Color, host_bg: Option<&str>) -> Color {
+    let rgb = |c: Color| match c {
+        Color::Rgb(r, g, b) => Some([r, g, b]),
+        _ => None,
+    };
+    let Some(base) = rgb(surface).or_else(|| host_bg.and_then(parse_color).and_then(rgb)) else {
+        return surface;
+    };
+    let toward = rgb(fg).unwrap_or(if luminance(base) > 0.5 { [0; 3] } else { [255; 3] });
+    let mix = |i: usize| ((base[i] as u16 * 9 + toward[i] as u16) / 10) as u8;
+    Color::Rgb(mix(0), mix(1), mix(2))
+}
+
+/// Relative luminance, 0 to 1.
+fn luminance([r, g, b]: [u8; 3]) -> f32 {
+    (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0
 }
 
 /// `#rrggbb`, `#rgb`, or an ANSI name (`red`, `bright-blue`, `reset`).
@@ -181,7 +209,7 @@ pub fn parse_color(s: &str) -> Option<Color> {
 /// Whether a `#rrggbb` background is light (relative luminance above half).
 pub fn is_light(hex: &str) -> bool {
     match parse_color(hex) {
-        Some(Color::Rgb(r, g, b)) => (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0 > 0.5,
+        Some(Color::Rgb(r, g, b)) => luminance([r, g, b]) > 0.5,
         _ => false,
     }
 }
@@ -220,6 +248,7 @@ impl Theme {
                 "surface" => &mut t.surface,
                 "accent" => &mut t.accent,
                 "accent_fg" => &mut t.accent_fg,
+                "tab" => &mut t.tab,
                 "badge" => &mut t.badge,
                 "badge_fg" => &mut t.badge_fg,
                 "prefix" => &mut t.prefix,
@@ -237,6 +266,10 @@ impl Theme {
                 _ => return Err(format!("theme.custom.{key}: no such colour")),
             };
             *slot = color;
+        }
+        // Worked out again from the colours as overridden, and the terminal's background, unless set itself.
+        if !c.custom.contains_key("tab") {
+            t.tab = raised(t.surface, t.fg, host_bg);
         }
         Ok(t)
     }
@@ -285,5 +318,37 @@ mod tests {
         assert_eq!(Theme::resolve(&c, None).unwrap().accent, Color::Rgb(255, 0, 0));
         c.custom.insert("sparkle".into(), "#ff0000".into());
         assert!(Theme::resolve(&c, None).unwrap_err().contains("sparkle"));
+    }
+
+    #[test]
+    fn inactive_tabs_are_a_step_from_the_surface_toward_the_text() {
+        // catppuccin-mocha: #181825 a tenth of the way to #cdd6f4.
+        assert_eq!(builtin("catppuccin-mocha").unwrap().tab, Color::Rgb(0x2a, 0x2b, 0x39));
+        // The terminal theme steps from the terminal's background: lighter on a dark one, darker on a light one.
+        let mut c = ThemeConfig {
+            name: "terminal".into(),
+            ..ThemeConfig::default()
+        };
+        assert_eq!(
+            Theme::resolve(&c, Some("#161617")).unwrap().tab,
+            Color::Rgb(0x2d, 0x2d, 0x2e)
+        );
+        assert_eq!(
+            Theme::resolve(&c, Some("#ffffff")).unwrap().tab,
+            Color::Rgb(0xe5, 0xe5, 0xe5)
+        );
+        assert_eq!(
+            Theme::resolve(&c, None).unwrap().tab,
+            Color::Reset,
+            "no background known"
+        );
+        // It follows an overridden surface, and can be set itself.
+        c.custom.insert("surface".into(), "#000000".into());
+        assert_eq!(
+            Theme::resolve(&c, Some("#161617")).unwrap().tab,
+            Color::Rgb(0x19, 0x19, 0x19)
+        );
+        c.custom.insert("tab".into(), "#123456".into());
+        assert_eq!(Theme::resolve(&c, None).unwrap().tab, Color::Rgb(0x12, 0x34, 0x56));
     }
 }

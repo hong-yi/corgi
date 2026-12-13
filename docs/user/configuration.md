@@ -157,7 +157,7 @@ Built in: `catppuccin-mocha`, `catppuccin-latte`, `tokyo-night`, `gruvbox-dark`,
 
 ### `[theme.custom]`
 
-Single colours over the theme, `name = colour`. Names: `fg`, `muted`, `surface`, `accent`, `accent_fg`, `badge`, `badge_fg`, `prefix`, `border`, `border_active`, `working`, `blocked`, `done`, `idle`, `unknown`, `mode_normal`, `mode_prefix`, `mode_sidebar`, `mode_dialog`. Any other name is an error.
+Single colours over the theme, `name = colour`. Names: `fg`, `muted`, `surface`, `accent`, `accent_fg`, `tab`, `badge`, `badge_fg`, `prefix`, `border`, `border_active`, `working`, `blocked`, `done`, `idle`, `unknown`, `mode_normal`, `mode_prefix`, `mode_sidebar`, `mode_dialog`. Any other name is an error.
 
 ```toml
 [theme.custom]

@@ -107,12 +107,13 @@ impl View<'_> {
             return hits;
         };
 
-        // Window tabs, scrolled to keep the active one in view, then a "+".
+        // Window tabs, scrolled to keep the active one in view, then a "+". Each is a block: the active one on the
+        // accent, the others a step off the bar's background in plain text, a column of the bar between them.
         let style = |tab: &Tab| {
             if tab.active {
                 Style::new().bg(t.accent).fg(t.accent_fg).add_modifier(Modifier::BOLD)
             } else {
-                muted
+                Style::new().bg(t.tab).fg(t.fg)
             }
         };
         let label = |tab: &Tab| {
@@ -125,7 +126,7 @@ impl View<'_> {
         };
         let widths: Vec<u16> = tabs
             .iter()
-            .map(|tab| label(tab).width() as u16 + 1 + tab.dot.as_ref().map_or(0, |(g, _)| g.width() as u16 + 1))
+            .map(|tab| label(tab).width() as u16 + 2 + tab.dot.as_ref().map_or(0, |(g, _)| g.width() as u16 + 1))
             .collect();
         // Tabs come first: the right side only reserves a short minimum.
         let reserve = right_w.min(14);
@@ -134,7 +135,10 @@ impl View<'_> {
         if start > 0 {
             put(buf, &mut x, "‹", muted);
         }
-        for tab in &tabs[start..end] {
+        for (i, tab) in tabs[start..end].iter().enumerate() {
+            if i > 0 {
+                put(buf, &mut x, " ", base);
+            }
             let style = style(tab);
             let mut r = put(buf, &mut x, &label(tab), style);
             // Inside the tab, on its background: the active tab's block takes it in too.
@@ -245,15 +249,34 @@ mod tests {
             ..view(&t, Some(&tabs))
         };
         let (text, hits) = draw(v, 40);
-        assert_eq!(text.trim_end(), " NORMAL   0:zsh*  1:vim  +");
+        assert_eq!(text.trim_end(), " NORMAL   0:zsh*   1:vim  +");
         let kinds: Vec<_> = hits.iter().map(|(_, h)| h.clone()).collect();
         assert_eq!(
             kinds,
             [Hit::Window("w0".into()), Hit::Window("w1".into()), Hit::NewWindow]
         );
-        // Each tab's hit covers its label and the space after it.
+        // Each tab's hit covers its label and the space after it, not the column between tabs.
         assert_eq!(hits[0].0, Rect::new(9, 0, 8, 1));
-        assert_eq!(hits[1].0, Rect::new(17, 0, 7, 1));
+        assert_eq!(hits[1].0, Rect::new(18, 0, 7, 1));
+    }
+
+    #[test]
+    fn inactive_tabs_are_blocks_of_plain_text_a_column_apart() {
+        let t = theme();
+        let tabs = [tab(0, "zsh", true), tab(1, "vim", false), tab(2, "git", false)];
+        let area = Rect::new(0, 0, 30, 1);
+        let mut buf = Buffer::empty(area);
+        view(&t, Some(&tabs)).render(area, &mut buf);
+        // " 0:zsh* " is 0..8, " 1:vim " 9..16, " 2:git " 17..24.
+        assert_eq!((buf[(0, 0)].bg, buf[(1, 0)].fg), (t.accent, t.accent_fg));
+        for x in [9, 10, 15, 17, 23] {
+            assert_eq!(buf[(x, 0)].bg, t.tab, "inactive tab at {x}");
+        }
+        assert_eq!(buf[(10, 0)].fg, t.fg);
+        for x in [8, 16, 24] {
+            assert_eq!(buf[(x, 0)].bg, t.surface, "bar between tabs at {x}");
+        }
+        assert_ne!(t.tab, t.surface);
     }
 
     #[test]
@@ -264,7 +287,7 @@ mod tests {
             tab(1, "vim", false),
         ];
         let (text, _) = draw(view(&t, Some(&tabs)), 60);
-        assert_eq!(text.trim_end(), " 0:Refactoring the parser …*  1:vim  +");
+        assert_eq!(text.trim_end(), " 0:Refactoring the parser …*   1:vim  +");
     }
 
     #[test]

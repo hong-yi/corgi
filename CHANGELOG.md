@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Changed
+
+- Tab bar: inactive window tabs are blocks a shade lighter than the bar (darker on a light terminal), a column apart, with their names in the full text colour instead of dimmed. The shade is a new theme colour, `tab`, worked out from the bar's background (on the `terminal` theme, your terminal's) unless you set it in `[theme.custom]`.
+
 ## [0.2.1] - 2026-12-13
 
 ### Added

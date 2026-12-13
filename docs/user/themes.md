@@ -61,10 +61,11 @@ A value is `#rrggbb`, `#rgb`, or a colour name: `black`, `red`, `green`, `yellow
 | Name | What it colours |
 |---|---|
 | `fg` | Text |
-| `muted` | Secondary text: hints, dimmed rows, inactive tabs |
+| `muted` | Secondary text: hints, dimmed rows |
 | `surface` | The background of the tab bar, sidebar, dialogs and toasts |
 | `accent` | The active window tab and selections; the `agents` usage segment |
 | `accent_fg` | Text on the accent colour |
+| `tab` | The other window tabs' background. Unless you set it, a shade off `surface`, a tenth of the way to `fg`; on the `terminal` theme, a shade off your terminal's background, lighter on a dark one and darker on a light one |
 | `badge` | The `codex` usage segment |
 | `badge_fg` | Text on the badge colour |
 | `prefix` | Key names in the key hints; dialog borders and titles |

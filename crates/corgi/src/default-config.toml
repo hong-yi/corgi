@@ -233,7 +233,7 @@ light = "catppuccin-latte"
 dark = "catppuccin-mocha"
 
 # Override single colours ("#rrggbb", or an ANSI name like "red" or "reset"):
-# fg, muted, surface, accent, accent_fg, badge, badge_fg, prefix, border,
-# border_active, working, blocked, done, idle, unknown, mode_normal,
+# fg, muted, surface, accent, accent_fg, tab, badge, badge_fg, prefix,
+# border, border_active, working, blocked, done, idle, unknown, mode_normal,
 # mode_prefix, mode_sidebar, mode_dialog.
 [theme.custom]
