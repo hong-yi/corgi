@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
 ### Added
 
 - Panes: a zoomed pane (`C-b z`) has a strip over it listing every pane in its window, numbered, named and with its agent's state, the one on screen lit. Click one to end the zoom and go to it.
