@@ -30,7 +30,8 @@ bar with a two-row header (`app/narrow.rs::draw_header`) and drops the sidebar.
 
 - the mode badge (`App::mode_badge`: label from `[mode]`, colour from `mode_*` theme tokens; `""` hides it);
 - window tabs with `*` active, `-` last, `Z` zoomed and a status dot, scrolled with `‹ ›` to keep the active tab
-  visible (`sidebar::visible_tabs`);
+  visible (`sidebar::visible_tabs`). Each is a block, a column of the bar apart: the active one on `accent`, the
+  others `fg` on `tab`;
 - the `+` button;
 - usage segments, right-aligned in what the tabs leave (`App::usage_placed`, see
   [usage-providers.md](usage-providers.md));
@@ -128,6 +129,7 @@ background. Tokens:
 |---|---|
 | `fg`, `muted`, `surface` | text, dimmed text, the tab bar's and sidebar's background |
 | `accent`, `accent_fg` | the active tab, selections, text on accent |
+| `tab` | the other tabs' background: unless set, `theme::raised`, a tenth of the way from `surface` (or the host's background) to `fg` |
 | `badge`, `badge_fg` | badges |
 | `prefix` | key-hint keys and the prefix colour |
 | `border`, `border_active` | borders, and the focused pane's |
