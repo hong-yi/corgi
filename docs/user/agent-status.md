@@ -101,6 +101,28 @@ What you can do:
 - Have the agent's hooks print the sequence. For example, a hook that runs when the agent needs permission writes `\033]7501;state=blocked:app=my-agent\033\\` to the terminal the agent runs in, and one that runs when a turn ends prints `state=done`.
 - If the agent sends desktop notifications with OSC 9 or OSC 777, corgi shows those as toasts, but only for panes in the window on your screen: panes in other windows aren't attached, so their notifications don't reach corgi. They don't give the agent a status.
 
+## Codex questions
+
+Codex reports its own status, including `blocked` when it asks permission. When it asks you a question, though, it queues it ("? 2 questions · ⇧← to answer") and keeps working, still reporting `working`, so the pane shows a spinner and "Needs you" stays empty.
+
+`corgi codex-hook` fills that gap. Add it to `~/.codex/hooks.json` for three events:
+
+```json
+{
+  "hooks": {
+    "PreToolUse":       [{ "hooks": [{ "type": "command", "command": "corgi codex-hook", "timeout": 5 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "corgi codex-hook", "timeout": 5 }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "corgi codex-hook", "timeout": 5 }] }]
+  }
+}
+```
+
+If the file has hooks already, add a group to each event's list. The next time Codex starts it asks you to review the new hooks; trust them, or they don't run.
+
+When Codex asks, the hook reports `blocked` (`kind=question`) with the question as its message, so the pane is red in "Needs you" and a toast shows the question. Each answer you give takes its question off; when none is left, the hook reports `working` again. A new prompt of yours or the turn's end forgets any left, and Codex reports the turn's end itself. A question you skip (`⌃]`) sends Codex nothing the hook sees, so the pane stays blocked until the turn ends.
+
+The hook writes to the terminal Codex runs in, as Codex's own reports do. Outside herdr-core it does nothing, and it never prints or fails, so it can't get in Codex's way.
+
 ## Related
 
 - [First session: run an agent](first-session.md#run-an-agent-and-watch-its-status)
