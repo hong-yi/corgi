@@ -26,6 +26,7 @@ The options go before the subcommand: `corgi --session work doctor`, not `corgi 
 | `attach <TERMINAL>` | View one core terminal. |
 | `doctor` | Check the connection to herdr-core. |
 | `claude-statusline [CMD]...` | Claude Code's status line, keeping its rate limits for corgi. |
+| `codex-hook` | A Codex hook that shows Codex's questions in "Needs you". |
 | `migrate` | Make a corgi config from the herdr TUI's. |
 | `help [COMMAND]` | Help for corgi or a subcommand. |
 
@@ -73,6 +74,14 @@ It reads Claude Code's status line JSON from stdin, saves `rate_limits.five_hour
 | nothing | Nothing; prints nothing. |
 | one word (`"~/bin/line.sh --x"` quoted as one) | Through `sh -c`. |
 | several words | The first as the program, the rest as its arguments. |
+
+### corgi codex-hook
+
+```
+corgi codex-hook
+```
+
+A Codex hook for `PreToolUse`, `UserPromptSubmit` and `Stop` in `~/.codex/hooks.json`. It reads the hook's JSON from stdin and, while Codex has a question for you, reports Codex as blocked to the terminal it runs in; when you've answered them all, working again. It keeps open questions in `codex-questions/` in corgi's state folder. It prints nothing and always exits 0, and does nothing outside herdr-core. See [Agent status](agent-status.md#codex-questions).
 
 ### corgi migrate
 

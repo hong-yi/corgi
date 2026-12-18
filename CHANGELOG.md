@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Agents: `corgi codex-hook`, a Codex hook that shows Codex's questions in "Needs you". Codex queues a question (`request_user_input_async`), keeps working and keeps reporting `working`, so nothing said it needed you. With the hook it shows as blocked, with the question as its message, until every question is answered. See [Agent status](docs/user/agent-status.md#codex-questions).
+
 ## [0.2.2] - 2026-12-18
 
 ### Fixed

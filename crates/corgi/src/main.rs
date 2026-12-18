@@ -4,6 +4,7 @@ mod app;
 mod chooser;
 mod claude_tap;
 mod clipboard;
+mod codex_hook;
 mod commands;
 mod config;
 mod copy;
@@ -76,6 +77,9 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         cmd: Vec<String>,
     },
+    /// A Codex hook: reports Codex's open questions as blocked, so they show in "Needs you".
+    /// Add it to `~/.codex/hooks.json` for `PreToolUse`, `UserPromptSubmit` and `Stop`.
+    CodexHook,
     /// Make a corgi config from the herdr TUI's: its keys (on the herdr preset), theme,
     /// sidebar, tab bar and more; what has no counterpart is listed.
     Migrate {
@@ -99,6 +103,9 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(Command::ClaudeStatusline { cmd }) = &cli.command {
         std::process::exit(claude_tap::run(cmd));
+    }
+    if let Some(Command::CodexHook) = &cli.command {
+        std::process::exit(codex_hook::run());
     }
     if let Some(Command::Migrate { from, print, force }) = &cli.command {
         let to = cli.config.clone().unwrap_or_else(config::default_path);
