@@ -8,6 +8,8 @@ use corgi_vt::{Frame, Rgb, Wide};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use std::borrow::Cow;
+use unicode_width::UnicodeWidthStr;
 
 fn color(c: Option<Rgb>) -> Color {
     c.map_or(Color::Reset, |Rgb(r, g, b)| Color::Rgb(r, g, b))
@@ -46,16 +48,36 @@ pub fn draw_frame(buf: &mut Buffer, area: Rect, frame: &Frame) -> Option<Positio
             }
             // A wide glyph that doesn't fit in the last column would spill out of the pane.
             let text = if src.text.is_empty() || (src.wide == Wide::Wide && x + 1 == w) {
-                " "
+                Cow::Borrowed(" ")
             } else {
-                &src.text
+                fit(&src.text, if src.wide == Wide::Wide { 2 } else { 1 })
             };
-            dst.set_symbol(text);
+            dst.set_symbol(&text);
             dst.set_style(Style::new().fg(color(src.fg)).bg(color(src.bg)).add_modifier(m));
         }
     }
     let c = frame.cursor?;
     (c.x < w && c.y < h).then(|| Position::new(area.x + c.x, area.y + c.y))
+}
+
+/// `text` as a symbol exactly `cols` wide by ratatui's measure, so its diff agrees with the
+/// emulator's grid. When they disagree, the diff skips a column the grid uses (or writes one too
+/// many), the real terminal's cursor drifts from ratatui's, and cells it believes are blank keep
+/// old characters until a full redraw. The emulator puts an emoji with a presentation selector
+/// (`☁️`) in one column, where ratatui counts two: drop the selector. A wide cell ratatui counts
+/// narrower (a lone flag half) is padded with spaces; anything else that won't fit is a blank.
+fn fit(text: &str, cols: usize) -> Cow<'_, str> {
+    if text.width() == cols {
+        return Cow::Borrowed(text);
+    }
+    let mut t: String = text.chars().filter(|&c| c != '\u{fe0f}').collect();
+    let have = t.width();
+    if have == 0 || have > cols {
+        t.clear();
+    }
+    let have = t.width();
+    t.extend(std::iter::repeat_n(' ', cols - have));
+    Cow::Owned(t)
 }
 
 /// A `w × h` box in the middle of `area`, shrunk to fit if `area` is smaller.
@@ -103,6 +125,66 @@ mod tests {
         assert_eq!(buf[(4, 1)].symbol(), " ");
         assert_eq!(buf[(5, 1)].symbol(), "z");
         assert_eq!(cursor, Some(Position::new(6, 1)));
+    }
+
+    #[test]
+    fn symbols_are_as_wide_as_their_cells() {
+        assert_eq!(fit("a", 1), "a");
+        assert_eq!(fit("中", 2), "中");
+        assert_eq!(
+            fit("☁\u{fe0f}", 1),
+            "☁",
+            "the emulator gives a presentation selector one column"
+        );
+        assert_eq!(fit("🇸", 2), "🇸 ", "a lone flag half in a wide cell");
+        assert_eq!(fit("\u{200d}", 1), " ", "nothing visible");
+        assert_eq!(fit("中", 1), " ", "too wide");
+    }
+
+    /// The whole way out: a pane's frame, ratatui's diff of it, and the terminal it's written to
+    /// (another emulator, clustering graphemes as Ghostty does). An emoji with a presentation
+    /// selector used to make the diff skip the column after it, and a clear left that column's
+    /// character on screen.
+    #[test]
+    fn the_screen_matches_the_pane_after_emoji_and_a_clear() {
+        use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend};
+        use std::{cell::RefCell, rc::Rc};
+
+        #[derive(Clone, Default)]
+        struct Sink(Rc<RefCell<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.borrow_mut().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let area = Rect::new(0, 0, 30, 2);
+        let mut pane = Vt::new(area.width, area.height).unwrap();
+        let mut host = Vt::new(area.width, area.height).unwrap();
+        host.write(b"\x1b[?2027h");
+        let sink = Sink::default();
+        let viewport = Viewport::Fixed(area);
+        let mut term =
+            Terminal::with_options(CrosstermBackend::new(sink.clone()), TerminalOptions { viewport }).unwrap();
+        let mut show = |pane: &mut Vt| {
+            let frame = pane.frame().unwrap();
+            term.draw(|f| {
+                draw_frame(f.buffer_mut(), area, frame);
+            })
+            .unwrap();
+            host.write(&std::mem::take(&mut *sink.0.borrow_mut()));
+            host.screen_lines()
+        };
+
+        pane.write("on ☁\u{fe0f}b ⚠\u{fe0f}c 📦 d\r\n".as_bytes());
+        // Every character in its column; the selectors are dropped, as `fit` says.
+        assert_eq!(show(&mut pane), ["on ☁b ⚠c 📦 d", ""]);
+        pane.write(b"\x1b[2J\x1b[H");
+        assert_eq!(show(&mut pane), ["", ""], "nothing left behind");
     }
 
     #[test]
