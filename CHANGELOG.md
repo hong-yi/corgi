@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-18
+
 ### Fixed
 
 - Panes: an emoji with a presentation selector (`☁️`, `⚠️`, `⏱️`) no longer leaves stray characters behind. corgi skipped the column after it, so text drifted and old characters stayed on screen until a full redraw, building up over a long agent session. Such emoji now show in their one-column text style, the column the pane gives them.
