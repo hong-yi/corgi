@@ -12,6 +12,7 @@ mod desktop;
 mod display;
 mod doctor;
 mod form;
+mod hold;
 mod host_notify;
 mod input;
 mod keyhints;

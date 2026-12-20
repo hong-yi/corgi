@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: selecting a window no longer shows its panes at the wrong width for a moment before they redraw. A pane's program went to core's default size (200×120) whenever its window wasn't on screen; now it keeps its own size, and so isn't redrawn at all. Windows you haven't opened since starting corgi, and hidden ones after a resize, have their size ready too.
+
 ## [0.2.4] - 2026-12-20
 
 ### Added

@@ -3,7 +3,8 @@
 //! Draws are coalesced to at most one per frame interval.
 //!
 //! The layout is the `corgi` document in core ([`Doc`]). Panes of the
-//! visible window are attached; others are not, and attach when shown.
+//! visible window are attached; others are not, and attach when shown. Until then an idle
+//! viewer keeps each at its size ([`crate::hold`]).
 
 use crate::commands::Action;
 use crate::config::{self, Config, SidebarMode};
@@ -237,6 +238,8 @@ struct App {
     view: String,
     terminals: BTreeMap<String, Terminal>,
     panes: HashMap<String, Pane>,
+    /// What keeps the panes of other windows at their size.
+    holds: crate::hold::Holds,
     screen: Rect,
     host_focus: bool,
     /// The host has reported focus at least once, so `host_focus` means something.
@@ -369,6 +372,7 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         attach_target: opts.attach,
         terminals: BTreeMap::new(),
         panes: HashMap::new(),
+        holds: Default::default(),
         screen: Rect::new(0, 0, size.width, size.height),
         host_focus: true,
         focus_known: false,
@@ -736,6 +740,7 @@ impl App {
             Msg::Disconnected if self.conn == Conn::Up => {
                 self.conn = Conn::Reconnecting;
                 self.saving = false;
+                self.holds.clear();
                 for p in self.panes.values_mut() {
                     p.detach();
                     p.state = State::Offline;
@@ -926,13 +931,17 @@ impl App {
 
     /// Each visible pane's whole cell in the tiling: its box, when it has one.
     pub(super) fn frames(&self) -> Vec<(String, Rect)> {
-        let Some(w) = self.window() else { return Vec::new() };
+        self.window().map(|w| self.frames_of(w)).unwrap_or_default()
+    }
+
+    /// Each pane's cell in the tiling while this window is the one on screen.
+    fn frames_of(&self, w: &Window) -> Vec<(String, Rect)> {
         let t = self.tiling();
         // Narrow: one pane at a time, as if zoomed.
         if w.zoomed || self.narrow {
             let mut area = t.area;
             // Zoomed: under the strip of the window's panes.
-            if self.zoom_strip().is_some() {
+            if self.zoom_strip_of(w).is_some() {
                 area = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
             }
             vec![(w.focus.clone(), area)]
@@ -944,7 +953,10 @@ impl App {
     /// The row over a zoomed pane for the strip of its window's panes (not in the narrow
     /// layout, which has its own header, nor where there's no room).
     pub(super) fn zoom_strip(&self) -> Option<Rect> {
-        let w = self.window()?;
+        self.zoom_strip_of(self.window()?)
+    }
+
+    fn zoom_strip_of(&self, w: &Window) -> Option<Rect> {
         let a = self.tiling().area;
         (w.zoomed && !self.narrow && w.root.panes().len() > 1 && a.height >= 4 && a.width >= 10)
             .then(|| Rect::new(a.x, a.y, a.width, 1))
@@ -953,6 +965,27 @@ impl App {
     /// Where the visible panes go.
     fn rects(&self) -> Vec<(String, Rect)> {
         self.inside(self.frames())
+    }
+
+    /// The size each pane has when its window is on screen, for every window. One behind a
+    /// zoomed pane keeps the size it has in the tiling.
+    fn hold_panes(&mut self) {
+        if !self.loaded || self.conn != Conn::Up {
+            return;
+        }
+        let mut want = HashMap::new();
+        let t = self.tiling();
+        for w in self.doc.workspaces.iter().flat_map(|s| &s.windows) {
+            let mut rects = self.inside(w.root.geometry_with(t.area, t.sep).0);
+            rects.extend(self.inside(self.frames_of(w)));
+            for (id, r) in rects {
+                let live = self.terminals.get(&id).is_some_and(Terminal::is_live);
+                if live && self.myself.as_ref() != Some(&id) && self.down_machine(&id).is_none() {
+                    want.insert(id, (r.width.max(1), r.height.max(1)));
+                }
+            }
+        }
+        self.holds.set(want, &self.client, self.display.as_ref());
     }
 
     /// The panes' contents within their frames: inside their boxes, below their tabs.
@@ -1083,6 +1116,7 @@ impl App {
                 p.attach(&self.client, self.display.as_ref(), resumed, self.out.clone());
             }
         }
+        self.hold_panes();
         if self.host_focus
             && let Some(f) = &focus
         {

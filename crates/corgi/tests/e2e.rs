@@ -299,6 +299,65 @@ fn live(core: &Core) -> Vec<String> {
         .collect()
 }
 
+/// A pane keeps its size while another window is on screen, so showing its window again
+/// doesn't make its program redraw; a resize meanwhile reaches it before it's shown.
+#[test]
+fn hidden_panes_keep_their_size() {
+    let Some(core) = Core::start("hs") else { return };
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.typ("echo up-$((40+2))\r");
+    h.wait_for("up-42", 10);
+    // Core's own account of every size it gives the first pane.
+    let first = live(&core)[0].clone();
+    let mut events = Command::new(hc_bin())
+        .args(["events", "--json", "--terminal", &first])
+        .current_dir(&core.dir)
+        .envs(core.env())
+        .stdout(std::fs::File::create(core.dir.join("events")).unwrap())
+        .spawn()
+        .unwrap();
+    let log = core.dir.join("events");
+    let sizes = || -> Vec<String> {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        text.lines()
+            .filter(|l| l.contains("\"size\""))
+            .map(str::to_owned)
+            .collect()
+    };
+    let settle = || std::thread::sleep(Duration::from_millis(700));
+    settle();
+    let before = sizes();
+    for _ in 0..2 {
+        h.typ("\x02c");
+        settle();
+        h.typ("\x021");
+        settle();
+        h.typ("\x020");
+        settle();
+    }
+    assert_eq!(sizes(), before, "no resize from switching windows");
+
+    // Resized while hidden: once, and not again when shown.
+    h.typ("\x021");
+    settle();
+    h.resize(COLS - 10, ROWS - 2);
+    let end = Instant::now() + Duration::from_secs(5);
+    while sizes() == before {
+        assert!(Instant::now() < end, "the hidden pane never got its new size");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    settle();
+    let resized = sizes();
+    assert_eq!(resized.len(), before.len() + 1, "{resized:?}");
+    h.typ("\x020");
+    settle();
+    assert_eq!(sizes(), resized, "already right when shown");
+
+    let _ = events.kill();
+    let _ = events.wait();
+}
+
 /// `desktop.share`: panes get a place in the herdr desktop app, once each.
 #[test]
 fn panes_are_shared_with_the_desktop_app() {

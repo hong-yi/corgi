@@ -55,6 +55,7 @@ Inside `crates/corgi/src`:
   are one feature each (`dialogs`, `menus`, `copymode`, `popup`, `worktrees`, `machines`, `usage`, `notify`,
   `paste`, `mouse`, `narrow`).
 - `pane.rs`: one pane, its `Vt` and its attach stream.
+- `hold.rs`: idle viewers that keep hidden panes at their size.
 - Pure modules beside `app/`: `layout.rs`, `model.rs`, `keys.rs`, `commands.rs`, `form.rs`, `menu.rs`, `copy.rs`,
   `chooser.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`, `toast.rs`, `keyhints.rs`, `keylist.rs`,
   `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`, `zoom_strip.rs`.
@@ -132,6 +133,12 @@ targets in `App::hits` for the mouse. ratatui diffs the buffer, so only changed 
 panes of the visible window (and the popup), resizes each to its rectangle, sets focus, and attaches panes that are
 `Offline` when the line is up and their machine isn't down. Panes in other windows are dropped, which detaches them;
 they attach again when shown, and core's first paint restores their screen.
+
+A terminal nobody views gets core's default size (200×120), and its program would redraw for it and then again, on
+screen, when its window is next shown. So `App::hold_panes` also keeps an idle viewer (`hold.rs`) on every pane in the
+layout, at the size it has when its window is shown. It attaches as `resumed`, so core never counts it as used: the
+visible pane's own stream, or another app's, always sets the size first. Its output is dropped and not credited, so
+core stops sending after the first window's worth (256 KiB) and keeps at most 4 MiB of backlog for it.
 
 ## Deciding code stays separate from IO
 
