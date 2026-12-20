@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop app: `desktop.share = true` shows corgi's panes, and so their agents, in the herdr desktop app: a space per workspace, a tab per window. Off by default, since closing one there ends its program.
+
 ## [0.2.3] - 2026-12-18
 
 ### Added

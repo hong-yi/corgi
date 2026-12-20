@@ -12,6 +12,7 @@ Labels are key-value pairs core keeps on each terminal. Every client sees them, 
 | `corgi.window` | The window's id (`w2`). | With `corgi.workspace`. | To put the terminal back in its window. |
 | `corgi.name` | The pane's name. | `rename-pane`; an empty value clears it. | Pane titles, tree rows, window names, menus. Every corgi viewing the pane shows the name. |
 | `corgi.popup` | `1` | On a popup's terminal (`display-popup`, `C-b e`). | Marks it as not part of the layout. |
+| `corgi.shared` | `1` | With `desktop.share` on, when corgi gives a pane its place in the herdr desktop app. | So each pane is shared once: corgi doesn't put back one you took off the app's screen. |
 | `corgi.pane` | `main` | No longer written (corgi's first single-pane version did). | A terminal carrying it is adopted into the first workspace, in a window of its own. Counts as a corgi pane for the nesting checks. |
 
 ## herdr's labels
@@ -19,6 +20,8 @@ Labels are key-value pairs core keeps on each terminal. Every client sees them, 
 | Label | Value | Written | Read |
 |---|---|---|---|
 | `herdr.seen` | The agent's turn number you last looked at. | While you look at a pane whose agent ended a turn since. | An agent whose turn is newer than `herdr.seen` is "done" (finished unseen); once seen it is "idle". Shared with the herdr app, so looking in either clears it in both. See [agent status](agent-status.md). |
+| `herdr.space` | The desktop app's space: `corgi-` and the workspace's id (`corgi-s1`). | Once per pane, with `desktop.share` on, unless the pane has one. | By the desktop app, which shows only terminals that have it. corgi reads it only to leave a pane that has one alone. See [agent status](agent-status.md#in-the-herdr-desktop-app). |
+| `herdr.tab` | The desktop app's tab: `corgi-` and the window's id (`corgi-w2`). | With `herdr.space`. | By the desktop app. |
 
 ## How labels make the layout recoverable
 

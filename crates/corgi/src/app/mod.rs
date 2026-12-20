@@ -1038,6 +1038,7 @@ impl App {
             self.save_view();
         }
         self.usage_target();
+        self.share_panes();
         let rects = self.rects();
         let focus = self.window().map(|w| w.focus.clone());
         let visible: HashSet<&String> = rects.iter().map(|(id, _)| id).collect();

@@ -299,6 +299,62 @@ fn live(core: &Core) -> Vec<String> {
         .collect()
 }
 
+/// `desktop.share`: panes get a place in the herdr desktop app, once each.
+#[test]
+fn panes_are_shared_with_the_desktop_app() {
+    let Some(core) = Core::start("ds") else { return };
+    let label = |t: &str, k: &str| {
+        core.hc(&["get", t, "--json"])["labels"][k]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < end, "never: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    // Off by default: the app isn't told of the pane.
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    until("a first pane", &|| live(&core).len() == 1);
+    let first = live(&core)[0].clone();
+    assert_eq!(label(&first, "herdr.space"), "");
+
+    // Turned on by a reload: the pane that's there is shared, under its workspace and window.
+    core.config("[desktop]\nshare = true\n");
+    h.typ("\x02R");
+    h.wait_for("config reloaded", 10);
+    let place = |t: &str| {
+        (
+            format!("corgi-{}", label(t, "corgi.workspace")),
+            format!("corgi-{}", label(t, "corgi.window")),
+        )
+    };
+    let shared = |t: &str| (label(t, "herdr.space"), label(t, "herdr.tab")) == place(t);
+    until("the first pane shared", &|| shared(&first));
+
+    // The app takes it off its screen (clearing its labels); a new window's pane is shared,
+    // and the first one isn't put back.
+    core.hc(&["label", &first, "herdr.space=", "herdr.tab="]);
+    until("the labels cleared", &|| label(&first, "herdr.space").is_empty());
+    h.typ("\x02c");
+    until("a second pane", &|| live(&core).len() == 2);
+    let second = live(&core).into_iter().find(|t| *t != first).unwrap();
+    until("the second pane shared", &|| shared(&second));
+    assert_ne!(place(&first).1, place(&second).1, "each window its own tab");
+    assert_eq!(label(&first, "herdr.space"), "", "left alone");
+
+    // Closed from the app: it leaves corgi too, which carries on.
+    core.hc(&["kill", &second]);
+    until("only the first pane left", &|| live(&core) == [first.clone()]);
+    h.typ("echo still-$((40+2))\r");
+    h.wait_for("still-42", 10);
+}
+
 #[test]
 fn shell_detach_reattach_restart_and_exit() {
     let Some(core) = Core::start("m") else { return };

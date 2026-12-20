@@ -23,6 +23,7 @@ pub struct Config {
     pub worktrees: Worktrees,
     pub usage: Usage,
     pub paste: Paste,
+    pub desktop: Desktop,
 }
 
 /// Usage in the tab bar's free space (`[[usage.segment]]`).
@@ -152,6 +153,15 @@ impl Default for Segment {
 }
 
 pub const PROVIDERS: &[&str] = &["agents", "claude", "codex", "command", "clock", "host", "system"];
+
+/// The herdr desktop app.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Desktop {
+    /// Show every pane there too: a space per workspace, a tab per window. Off by default,
+    /// since closing one there ends its program.
+    pub share: bool,
+}
 
 /// Images pasted into panes.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

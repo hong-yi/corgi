@@ -838,6 +838,27 @@ impl App {
         });
     }
 
+    /// `desktop.share`: give the panes the herdr desktop app doesn't know yet a place in it.
+    pub(super) fn share_panes(&mut self) {
+        if !self.config.desktop.share || !self.loaded || self.conn != Conn::Up {
+            return;
+        }
+        for (addr, labels) in crate::desktop::unshared(&self.doc, &self.terminals) {
+            if let Some(t) = self.terminals.get_mut(&addr) {
+                t.labels.extend(labels.clone());
+            }
+            let c = self.client.clone();
+            tokio::spawn(async move {
+                if let Err(e) = c
+                    .call("terminal.label", json!({"terminal": addr, "labels": labels}))
+                    .await
+                {
+                    tracing::warn!("share {addr}: {e}");
+                }
+            });
+        }
+    }
+
     /// A `-c` folder with `~` as home: this machine's here; on another machine its own home,
     /// which only it knows, so `~` is left for it (core starts a terminal there in its home).
     fn home_for(&self, c: &str, machine: Option<&str>) -> String {

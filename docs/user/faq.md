@@ -43,6 +43,10 @@ Yes: `keys.preset = "herdr"`, or `corgi migrate` to carry your herdr config over
 
 Not yet. The commands are tmux's where corgi has them, so most `bind` lines translate to `[[keys.bind]]` directly. See [coming from tmux](coming-from-tmux.md).
 
+## Why doesn't the herdr desktop app show my agents?
+
+It shows only terminals that have a place in it, and corgi's don't by default. Set `desktop.share = true`: see [agent status](agent-status.md#in-the-herdr-desktop-app).
+
 ## Why doesn't my agent show a status?
 
 corgi shows status only from what a program reports itself (OSC 7501); it doesn't read the screen to guess. A program that never reports has no status dot and no summary in its pane's title. See [agent status](agent-status.md).

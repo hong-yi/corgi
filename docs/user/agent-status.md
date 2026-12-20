@@ -49,6 +49,25 @@ You are "looking at" a pane when it's the focused pane of the window on your scr
 
 The label lives on the terminal in core, so every client agrees on it: other corgi clients, and the herdr desktop app, which uses the same `herdr.seen` label. Seeing a result in one marks it seen everywhere.
 
+## In the herdr desktop app
+
+The desktop app shows only terminals that have a place in it, so by default it doesn't list agents you run in corgi, even though core has their status. To show them there, set this in corgi's [config](configuration.md#desktop) and reload it (`C-b R`):
+
+```toml
+[desktop]
+share = true
+```
+
+Each workspace becomes a space and each window a tab, with its panes in it, shells included.
+
+- **Closing a pane, tab or space in the desktop app ends the programs in it.** They close in corgi too.
+- The layouts are separate. Moving or renaming something in one app doesn't change the other.
+- A terminal has one size. While both apps show a pane, it takes the size of the one you used last.
+- corgi shares each pane once. If you take one off the desktop app's screen without ending it, corgi doesn't put it back.
+- Turning `share` off stops sharing new panes. The desktop app keeps those it has.
+
+To share a single pane instead, leave the setting off and label its terminal: `hc label t7 herdr.space=work`.
+
 ## Where status shows
 
 - **Breadcrumbs.** At the end of each pane's breadcrumbs row: a spinner while the agent works, a `●` in the state's colour for the others (blocked is red and done green in the default themes). A plain shell at its prompt shows nothing.

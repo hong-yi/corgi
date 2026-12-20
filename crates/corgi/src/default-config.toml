@@ -199,6 +199,12 @@ images = "remote"
 # (osascript on macOS; wl-paste or xclip on Linux): e.g. "pngpaste -".
 # image_command = ""
 
+[desktop]
+# Show every pane in the herdr desktop app too: a space per workspace, a tab per
+# window. Closing one there ends the program in it. Turning this off again leaves
+# the panes it already has.
+share = false
+
 [worktrees]
 # Where the New Workspace dialog's git worktrees go:
 # <directory>/<repository>/<branch>. ~ is home on the workspace's machine.

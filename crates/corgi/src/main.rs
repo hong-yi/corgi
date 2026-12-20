@@ -8,6 +8,7 @@ mod codex_hook;
 mod commands;
 mod config;
 mod copy;
+mod desktop;
 mod display;
 mod doctor;
 mod form;
