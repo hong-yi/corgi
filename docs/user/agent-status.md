@@ -62,7 +62,7 @@ Each workspace becomes a space and each window a tab, with its panes in it, shel
 
 - **Closing a pane, tab or space in the desktop app ends the programs in it.** They close in corgi too.
 - The layouts are separate. Moving or renaming something in one app doesn't change the other.
-- A terminal has one size. While both apps show a pane, it takes the size of the one you used last.
+- A terminal has one size. While both apps show a pane, it takes the size of the one you used last. Using corgi (a key, a click, coming back to its window) gives every pane it shows corgi's size again.
 - corgi shares each pane once. If you take one off the desktop app's screen without ending it, corgi doesn't put it back.
 - Turning `share` off stops sharing new panes. The desktop app keeps those it has.
 

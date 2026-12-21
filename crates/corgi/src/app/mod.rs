@@ -1099,6 +1099,8 @@ impl App {
                 }
             }
             let p = self.panes.get_mut(id).unwrap();
+            // Sizes go to core only from the corgi in use: a RESIZE takes the terminal's size.
+            p.set_claims(self.host_focus);
             if let Err(e) = p.resize(size) {
                 tracing::warn!("resize {id}: {e}");
             }
@@ -1112,7 +1114,8 @@ impl App {
                 continue;
             }
             if p.state == State::Offline && self.conn == Conn::Up && !down.contains(id) {
-                let resumed = p.record.is_some();
+                // Resumed: it doesn't take the terminal's size. A corgi not in use never does.
+                let resumed = p.record.is_some() || !self.host_focus;
                 p.attach(&self.client, self.display.as_ref(), resumed, self.out.clone());
             }
         }
@@ -1533,6 +1536,31 @@ impl App {
     }
 
     fn input(&mut self, ev: Event) {
+        // Something you did here: this corgi is the one in use.
+        let used = match &ev {
+            Event::Key(k) => k.kind != KeyEventKind::Release,
+            Event::Paste(_) | Event::FocusGained => true,
+            Event::Mouse(m) => !matches!(m.kind, MouseEventKind::Moved),
+            _ => false,
+        };
+        self.input_event(ev);
+        if used {
+            self.claim_sizes();
+        }
+    }
+
+    /// The panes on screen take back their terminals' sizes from any other viewer that has them
+    /// (another corgi, the desktop app), so their programs draw for this screen. Only on what you
+    /// do, never on what core reports: two clients can't take turns at it.
+    fn claim_sizes(&mut self) {
+        for (id, p) in &mut self.panes {
+            if let Some(t) = self.terminals.get(id) {
+                p.claim((t.cols, t.rows));
+            }
+        }
+    }
+
+    fn input_event(&mut self, ev: Event) {
         match ev {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 if self.window().is_none() {

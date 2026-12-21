@@ -41,6 +41,11 @@ pub struct Pane {
     pending: Vec<u8>,
     /// Output used since the last credit (for this stream).
     owed: u32,
+    /// Whether this corgi is the one in use, so its sizes go to core. A RESIZE gives the
+    /// terminal this viewer's size, whoever had it: one you aren't using keeps its sizes.
+    claims: bool,
+    /// Laid out at a size core wasn't told of, while not claiming.
+    unsent: bool,
 }
 
 impl Pane {
@@ -58,6 +63,8 @@ impl Pane {
             owed: 0,
             focused: true,
             pending: Vec::new(),
+            claims: true,
+            unsent: false,
         })
     }
 
@@ -126,7 +133,11 @@ impl Pane {
         if self.size != asked {
             // Laid out again while the attach was in flight.
             self.vt.resize(self.size.0, self.size.1)?;
-            tx.resize(self.size.0, self.size.1);
+            if self.claims {
+                tx.resize(self.size.0, self.size.1);
+            } else {
+                self.unsent = true;
+            }
         }
         tx.focus(self.focused);
         tx.input(&std::mem::take(&mut self.pending));
@@ -176,14 +187,43 @@ impl Pane {
         }
         self.size = size;
         self.vt.resize(size.0, size.1)?;
-        if let Some(tx) = &self.tx {
-            tx.resize(size.0, size.1);
-        }
+        self.send_size();
         self.flush_replies();
         Ok(())
     }
 
+    /// Tell core the size, or hold it back while this corgi isn't the one in use.
+    fn send_size(&mut self) {
+        let Some(tx) = &self.tx else { return };
+        if self.claims {
+            tx.resize(self.size.0, self.size.1);
+            self.unsent = false;
+        } else {
+            self.unsent = true;
+        }
+    }
+
+    /// Whether this corgi is in use (see `claims`). Coming into use sends a size held back.
+    pub fn set_claims(&mut self, claims: bool) {
+        self.claims = claims;
+        if claims && self.unsent {
+            self.send_size();
+        }
+    }
+
+    /// You're using this corgi: if core has the terminal at another viewer's size (`core`),
+    /// take it back for this pane, so its program draws for what's shown here.
+    pub fn claim(&mut self, core: (u16, u16)) {
+        if self.claims && self.state == State::Live && core != self.size {
+            self.send_size();
+        }
+    }
+
+    /// Only a change goes to the program (and a FOCUS in also takes the terminal's size).
     pub fn focus(&mut self, focused: bool) {
+        if focused == self.focused {
+            return;
+        }
         self.focused = focused;
         if let Some(tx) = &self.tx {
             tx.focus(focused);

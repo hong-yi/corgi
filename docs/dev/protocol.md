@@ -106,7 +106,12 @@ While live:
 - Replies the emulator generates (size reports and other answers from `Vt::take_replies`) go as AUTOMATIC_INPUT
   (`AttachTx::automatic_input`), falling back to DATA when either end lacks the feature. They don't take size
   ownership in core; typed input does.
-- A layout change sends RESIZE (`Pane::resize`), a focus change FOCUS (`Pane::focus`).
+- A layout change sends RESIZE (`Pane::resize`), a focus change FOCUS (`Pane::focus`, only when it changes). A
+  RESIZE (even to the same size), a FOCUS in and typed input each give the terminal this viewer's size, from any
+  other viewer. So a corgi not in use (its host window unfocused, `App::host_focus`) holds its RESIZEs back
+  (`Pane::set_claims`) and attaches `resumed`, and using corgi (a key, paste, click, `FocusGained`) sends RESIZE for
+  every shown pane whose terminal core reports at another size (`App::claim_sizes`). Never on a core event alone, so
+  two clients can't take a size back and forth.
 - A reattach after a dropped line passes `resumed: true` (`App::sync` sets it when the pane already has a record),
   so it doesn't take the size before you act.
 

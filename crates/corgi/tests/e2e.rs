@@ -358,6 +358,79 @@ fn hidden_panes_keep_their_size() {
     let _ = events.wait();
 }
 
+/// Two corgis on one core, at different sizes: the one you use keeps its panes' terminals at
+/// its sizes, even the panes you aren't typing in, while the other waits until you use it.
+#[test]
+fn the_corgi_in_use_keeps_its_panes_sizes() {
+    let Some(core) = Core::start("cu") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    let mut a = Corgi::spawn(&core);
+    a.wait_for("NORMAL", 10);
+    a.wait_for("$", 10);
+    // Its host window has focus.
+    a.typ("\x1b[I");
+    // A second corgi, smaller, on the same window; its host window loses focus.
+    let mut b = Corgi::spawn_sized(&core, &core.dir, &[], (80, 24));
+    b.wait_for("NORMAL", 10);
+    b.typ("\x1b[O");
+    std::thread::sleep(Duration::from_millis(500));
+    // In the first: two panes, a program reporting its size on the left, the keys on the right.
+    a.typ("\x02%");
+    std::thread::sleep(Duration::from_secs(1));
+    a.typ("\x02o");
+    std::thread::sleep(Duration::from_millis(500));
+    a.typ("while :; do echo \"size=$(stty size)\"; sleep 0.2; done\r");
+    a.wait_for("size=", 10);
+    a.typ("\x02o");
+    let agent = live(&core)
+        .into_iter()
+        .find(|t| core.hc(&["get", t])["foreground"]["name"] != "sh")
+        .unwrap_or_else(|| live(&core)[0].clone());
+    let size = || {
+        let t = core.hc(&["get", &agent]);
+        (t["cols"].as_u64().unwrap_or(0), t["rows"].as_u64().unwrap_or(0))
+    };
+    let settle = || std::thread::sleep(Duration::from_millis(700));
+    settle();
+    let mine = size();
+    // The shown size, as the program sees it: what corgi lays out (rows first, like stty).
+    let said = |h: &Corgi| {
+        h.screen()
+            .iter()
+            .rev()
+            .find_map(|l| {
+                l.split("size=")
+                    .nth(1)
+                    .map(|x| x.split('│').next().unwrap_or("").trim().to_string())
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(said(&a), format!("{} {}", mine.1, mine.0), "drawn for this corgi");
+
+    // The other corgi lays the window out again (its terminal resized), unused: nothing changes.
+    b.resize(70, 22);
+    settle();
+    assert_eq!(size(), mine, "an unused corgi doesn't take the size");
+
+    // Used, it takes it...
+    b.typ("\x1b[I");
+    let end = Instant::now() + Duration::from_secs(5);
+    while size() == mine {
+        assert!(Instant::now() < end, "the corgi in use never took the size");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // ...and a key in the first takes it back, for the pane you aren't typing in too.
+    b.typ("\x1b[O");
+    a.typ("\x1b[I");
+    let end = Instant::now() + Duration::from_secs(5);
+    while size() != mine {
+        assert!(Instant::now() < end, "never given back: {:?}, not {mine:?}", size());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    settle();
+    assert_eq!(said(&a), format!("{} {}", mine.1, mine.0), "drawn for this corgi again");
+}
+
 /// `desktop.share`: panes get a place in the herdr desktop app, once each.
 #[test]
 fn panes_are_shared_with_the_desktop_app() {

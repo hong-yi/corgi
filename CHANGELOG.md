@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Fixed
+
+- Panes: an agent in a pane you aren't typing in no longer stops showing its latest output until you select the pane. With two corgis open on the same panes (or the desktop app), the one you weren't using took a terminal's size whenever it laid its panes out again, so the agent drew for that other screen. Now only the corgi in use (its terminal window has focus) gives terminals their size, and using it (a key, a click, coming back to its window) takes back the size of every pane it shows.
+
 ## [0.2.5] - 2026-12-20
 
 ### Fixed
