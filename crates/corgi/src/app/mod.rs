@@ -468,6 +468,10 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         if let Some(d) = app.panes.values().filter_map(|p| p.vt.hold_deadline()).min() {
             wait = wait.min(d.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
         }
+        // A pane a row short for a moment gets it back.
+        if let Some(d) = app.panes.values().filter_map(|p| p.short_deadline()).min() {
+            wait = wait.min(d.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+        }
         if let Some(d) = app.toasts.deadline() {
             wait = wait.min(d.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
         }
@@ -519,6 +523,9 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
                     || ripens.is_some_and(|d| now >= d)
                     || app.panes.values().any(|p| p.vt.hold_deadline().is_some_and(|d| d <= now));
             }
+        }
+        for p in app.panes.values_mut() {
+            dirty |= p.settle(Instant::now())?;
         }
         // A message past its time goes, wherever it's shown (the tab bar, the narrow header).
         if note_until.is_some_and(|d| Instant::now() >= d) {
@@ -767,6 +774,7 @@ impl App {
                 let finished = !t.is_live();
                 if let Some(p) = self.panes.get_mut(&addr) {
                     p.record = Some(t.clone());
+                    p.sized((t.cols, t.rows));
                 }
                 let before = self.terminals.insert(addr.clone(), t);
                 if self.host_focus && self.window().is_some_and(|w| w.focus == addr) {

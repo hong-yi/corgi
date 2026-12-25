@@ -431,6 +431,84 @@ fn the_corgi_in_use_keeps_its_panes_sizes() {
     assert_eq!(said(&a), format!("{} {}", mine.1, mine.0), "drawn for this corgi again");
 }
 
+/// A full-screen program too busy to look at its size more than once a second. It draws only
+/// when the size isn't the one it drew for: a line as wide as the screen, ending in `END`.
+const BUSY: &str = r#"printf '\033[?1049h'; old=; while :; do
+s=$(stty size); if [ "$s" != "$old" ]; then old=$s; w=${s#* }; printf '\033[2J\033[H%*s' "$w" END; fi
+sleep 1; done
+"#;
+
+/// The one live terminal's size (columns, rows).
+fn only_size(core: &Core) -> (u64, u64) {
+    let t = core.hc(&["get", &live(core)[0]]);
+    (t["cols"].as_u64().unwrap_or(0), t["rows"].as_u64().unwrap_or(0))
+}
+
+fn wait_until(what: &str, secs: u64, f: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !f() {
+        assert!(Instant::now() < end, "never: {what}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// A pane narrower for a moment, while its program is busy: the program finds its size as it
+/// was, so on its own it would never draw again what was cut off.
+#[test]
+fn a_brief_resize_is_drawn_again() {
+    let Some(core) = Core::start("br") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    std::fs::write(core.dir.join("busy"), BUSY).unwrap();
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    h.typ("\x1b[Iexec sh ./busy\r");
+    h.wait_for("END", 10);
+    let full = only_size(&core);
+    // Several times, so that some fall between two of the program's looks.
+    for _ in 0..3 {
+        h.resize(COLS - 30, ROWS);
+        wait_until("narrower", 5, || only_size(&core).0 < full.0);
+        h.resize(COLS, ROWS);
+        wait_until("back at its size", 8, || only_size(&core) == full);
+        h.wait_for("END", 5);
+    }
+}
+
+/// The same when another viewer had the terminal for that moment: core's own screen of it,
+/// which every later attach is painted from, is whole again.
+#[test]
+fn a_size_taken_briefly_is_drawn_again() {
+    let Some(core) = Core::start("bt") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    std::fs::write(core.dir.join("busy"), BUSY).unwrap();
+    let mut a = Corgi::spawn(&core);
+    a.wait_for("NORMAL", 10);
+    a.wait_for("$", 10);
+    a.typ("\x1b[Iexec sh ./busy\r");
+    a.wait_for("END", 10);
+    let full = only_size(&core);
+    let mut b = Corgi::spawn_sized(&core, &core.dir, &[], (70, ROWS));
+    b.wait_for("NORMAL", 10);
+    b.typ("\x1b[O");
+    a.typ("\x1b[O\x1b[I");
+    wait_until("the first has it", 8, || only_size(&core) == full);
+    let whole = || {
+        core.hc(&["read", &live(&core)[0], "--json"])
+            .to_string()
+            .contains("END")
+    };
+    for _ in 0..3 {
+        a.typ("\x1b[O");
+        b.typ("\x1b[I");
+        wait_until("taken", 5, || only_size(&core).0 < full.0);
+        b.typ("\x1b[O");
+        a.typ("\x1b[I");
+        wait_until("taken back", 8, || only_size(&core) == full);
+        wait_until("whole again", 5, whole);
+    }
+}
+
 /// `desktop.share`: panes get a place in the herdr desktop app, once each.
 #[test]
 fn panes_are_shared_with_the_desktop_app() {

@@ -6,8 +6,13 @@ use crate::app::Msg;
 use corgi_vt::Vt;
 use hc_proto::{AttachTx, Client, CloseReason, Display, StreamFrame, Terminal};
 use serde_json::json;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
+
+/// How long a busy program may take to look at its size again. A size gone sooner may never
+/// have been seen, so going back to the one before must not look like no change (`Pane::fit`).
+const NOTICE: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
@@ -46,6 +51,12 @@ pub struct Pane {
     claims: bool,
     /// Laid out at a size core wasn't told of, while not claiming.
     unsent: bool,
+    /// Sizes the program had until a moment ago (`NOTICE`), and when each ended.
+    left: Vec<((u16, u16), Instant)>,
+    /// Since when core has had the terminal at another viewer's size.
+    taken: Option<Instant>,
+    /// One row short of `size` until then, so the program draws everything again.
+    short_until: Option<Instant>,
 }
 
 impl Pane {
@@ -65,6 +76,9 @@ impl Pane {
             pending: Vec::new(),
             claims: true,
             unsent: false,
+            left: Vec::new(),
+            taken: None,
+            short_until: None,
         })
     }
 
@@ -129,6 +143,9 @@ impl Pane {
     /// The attach reply arrived: start a fresh screen for the first paint.
     pub fn attached(&mut self, tx: AttachTx, record: Terminal, asked: (u16, u16)) -> anyhow::Result<()> {
         self.vt = Vt::new(asked.0, asked.1)?;
+        self.short_until = None;
+        self.left.clear();
+        self.taken = None;
         self.record = Some(record);
         if self.size != asked {
             // Laid out again while the attach was in flight.
@@ -185,18 +202,55 @@ impl Pane {
         if size == self.size {
             return Ok(());
         }
+        let now = Instant::now();
+        self.left.retain(|(_, at)| now.duration_since(*at) < NOTICE);
+        let again = self.left.iter().any(|(s, _)| *s == size);
+        self.left.push((self.size, now));
         self.size = size;
-        self.vt.resize(size.0, size.1)?;
+        self.fit(again)
+    }
+
+    /// Give the emulator and core the size. `again`: the program had this size a moment ago, and
+    /// if it was busy since, it finds its size unchanged and draws nothing, though the columns cut
+    /// off in between are gone and what it wrote then is garbled. So it gets one row less first,
+    /// a size it can't mistake for the one it drew for. Only on the alternate screen: the main
+    /// one reflows, and nothing is lost.
+    fn fit(&mut self, again: bool) -> anyhow::Result<()> {
+        let short = again && self.claims && self.tx.is_some() && self.size.1 > 1 && self.vt.alternate();
+        self.short_until = short.then(|| Instant::now() + NOTICE);
+        let (cols, rows) = self.given();
+        self.vt.resize(cols, rows)?;
         self.send_size();
         self.flush_replies();
         Ok(())
     }
 
+    /// The size the program is given now: as laid out, or a row short for a moment (`fit`).
+    fn given(&self) -> (u16, u16) {
+        let short = u16::from(self.short_until.is_some());
+        (self.size.0, self.size.1 - short)
+    }
+
+    /// When the pane is due its last row back.
+    pub fn short_deadline(&self) -> Option<Instant> {
+        self.short_until
+    }
+
+    /// Give the last row back, once it's time. Whether it did.
+    pub fn settle(&mut self, now: Instant) -> anyhow::Result<bool> {
+        if self.short_until.is_none_or(|t| now < t) {
+            return Ok(false);
+        }
+        self.fit(false)?;
+        Ok(true)
+    }
+
     /// Tell core the size, or hold it back while this corgi isn't the one in use.
     fn send_size(&mut self) {
+        let (cols, rows) = self.given();
         let Some(tx) = &self.tx else { return };
         if self.claims {
-            tx.resize(self.size.0, self.size.1);
+            tx.resize(cols, rows);
             self.unsent = false;
         } else {
             self.unsent = true;
@@ -211,11 +265,27 @@ impl Pane {
         }
     }
 
+    /// Core reports the terminal's size: ours, or one another viewer gave it.
+    pub fn sized(&mut self, core: (u16, u16)) {
+        if core == self.given() {
+            self.taken = None;
+        } else {
+            self.taken.get_or_insert_with(Instant::now);
+        }
+    }
+
     /// You're using this corgi: if core has the terminal at another viewer's size (`core`),
     /// take it back for this pane, so its program draws for what's shown here.
     pub fn claim(&mut self, core: (u16, u16)) {
-        if self.claims && self.state == State::Live && core != self.size {
+        if !self.claims || self.state != State::Live || core == self.given() {
+            return;
+        }
+        // Taken only a moment ago: the program may not have noticed.
+        let again = self.short_until.is_none() && self.taken.take().is_some_and(|t| t.elapsed() < NOTICE);
+        if !again {
             self.send_size();
+        } else if let Err(e) = self.fit(true) {
+            tracing::warn!("resize {}: {e}", self.addr);
         }
     }
 

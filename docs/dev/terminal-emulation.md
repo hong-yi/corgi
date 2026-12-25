@@ -20,6 +20,7 @@ is what lets the backend be swapped if the Zig build ever becomes a problem.
 | `write(&[u8])` | Feed program output exactly as relayed. Bumps `revision()`. |
 | `frame() -> &Frame` | Capture the screen: `cols × rows` `Cell`s, the `Cursor` (if visible), default `fg`/`bg`. |
 | `resize(cols, rows)` | Resize; queues a mode-2048 size report in the replies if the program asked for them. |
+| `alternate()` | Whether the program is on the alternate screen, which doesn't reflow (`Pane::fit` asks). |
 | `take_replies()` | Bytes the emulator wants to send the program (query answers, size reports). |
 | `take_title()` | The window title, if it changed since the last call. |
 | `take_bell()` | Whether a BEL arrived. |

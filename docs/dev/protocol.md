@@ -112,6 +112,10 @@ While live:
   (`Pane::set_claims`) and attaches `resumed`, and using corgi (a key, paste, click, `FocusGained`) sends RESIZE for
   every shown pane whose terminal core reports at another size (`App::claim_sizes`). Never on a core event alone, so
   two clients can't take a size back and forth.
+- A size that was gone for less than `NOTICE` (1.5 s) comes back in two steps on the alternate screen (`Pane::fit`):
+  one row short, then, `NOTICE` later (`Pane::settle`), as laid out. A program busy meanwhile would find its size
+  unchanged and draw nothing, though the grid lost the columns cut off. It applies to this corgi's own layout changes
+  (`Pane::resize`) and to sizes another viewer took (`Pane::sized`, `Pane::claim`).
 - A reattach after a dropped line passes `resumed: true` (`App::sync` sets it when the pane already has a record),
   so it doesn't take the size before you act.
 

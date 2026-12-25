@@ -353,6 +353,21 @@ impl Vt {
         Ok(vt)
     }
 
+    /// Whether the program is on the alternate screen (full-screen programs), which doesn't
+    /// reflow: a resize that cuts columns off loses them.
+    pub fn alternate(&self) -> bool {
+        let mut screen = sys::GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+        // SAFETY: valid terminal; the out-pointer has the type this query writes.
+        let rc = unsafe {
+            sys::ghostty_terminal_get(
+                self.term,
+                sys::GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN,
+                (&raw mut screen).cast(),
+            )
+        };
+        rc == sys::GHOSTTY_SUCCESS && screen == sys::GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+    }
+
     /// Rises whenever the text may have changed (output, a resize): a copy of it taken at
     /// one revision is still good while this stays the same.
     pub fn revision(&self) -> u64 {
@@ -969,6 +984,16 @@ mod tests {
             "erased screen, bottom-right corner"
         );
         assert_eq!(f.cell(9, 4).text, "");
+    }
+
+    #[test]
+    fn knows_the_alternate_screen() {
+        let mut vt = Vt::new(20, 4).unwrap();
+        assert!(!vt.alternate());
+        vt.write(b"\x1b[?1049h");
+        assert!(vt.alternate());
+        vt.write(b"\x1b[?1049l");
+        assert!(!vt.alternate());
     }
 
     #[test]
