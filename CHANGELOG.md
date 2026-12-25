@@ -5,9 +5,11 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-26
+
 ### Fixed
 
-- Panes: an agent's screen no longer stays garbled (words split between the two sides of the pane, the input box gone) after its pane was another width for a moment, as when the sidebar is opened and closed again or another corgi or the desktop app shows the pane. A busy agent found its size unchanged and never drew again what had been cut off. Now it's given one row less for a moment on the way back, so it always draws its whole screen again.
+- Panes: an agent's screen no longer stays garbled (words split between the two sides of the pane, the input box gone) after its pane was another width for a moment, as when the sidebar is opened and closed again or another corgi or the desktop app shows the pane. A busy agent found its size unchanged and never drew again what had been cut off. Now it's given one row less for a moment on the way back, so it draws its whole screen again.
 
 ## [0.2.6] - 2026-12-21
 
