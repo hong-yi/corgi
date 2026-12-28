@@ -499,9 +499,18 @@ impl App {
                 .collect(),
         };
         let here = self.window().map(|w| w.focus.clone());
-        let at = order
-            .iter()
-            .position(|t| matches!(t, crate::tree::Target::Pane { pane, .. } if Some(pane) == here.as_ref()));
+        let position = |a: &String| {
+            order.iter().position(|t| match t {
+                crate::tree::Target::Pane { pane, .. } => pane == a,
+                crate::tree::Target::Worker { addr, .. } => addr == a,
+                _ => false,
+            })
+        };
+        // After peeking at a worker, on from it, not from the pane you're back in.
+        let at = self
+            .last_peeked()
+            .and_then(position)
+            .or_else(|| here.as_ref().and_then(position));
         let next = match (at, back) {
             (Some(i), false) => order.get((i + 1) % order.len()).cloned(),
             (Some(i), true) => order.get((i + order.len() - 1) % order.len()).cloned(),
@@ -723,6 +732,7 @@ impl App {
             Target::Workspace(ws) => (ws, None, None),
             Target::Window { ws, win } => (ws, Some(win), None),
             Target::Pane { ws, win, pane } => (ws, Some(win), Some(pane)),
+            Target::Worker { addr, .. } => return self.peek(&addr),
         };
         if let Some(s) = self.doc.workspace_mut(&ws) {
             if let Some(win) = &win {
@@ -793,6 +803,13 @@ impl App {
                     order,
                     row,
                 }),
+                Some(crate::tree::Target::Worker { ws, win, addr, .. }) => Some(crate::sidebar::AgentRow {
+                    ws: ws.clone(),
+                    win: win.clone(),
+                    pane: addr.clone(),
+                    order,
+                    row,
+                }),
                 _ => None,
             })
             .collect();
@@ -804,9 +821,11 @@ impl App {
         let (ws, win) = self.active().unwrap_or_default();
         let pane = self.window().map(|w| w.focus.clone()).unwrap_or_default();
         let name = |p: &str| self.pane_summary(p);
+        let workers = self.workers();
         let inputs = crate::tree::Inputs {
             doc: &self.doc,
             terminals: &self.terminals,
+            workers: &workers,
             name: &name,
             branches: &self.branches,
             current: (&ws, &win, &pane),

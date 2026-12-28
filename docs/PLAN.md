@@ -394,7 +394,10 @@ layouts.
   - Shell commands keep their quoting (`sh -c 'a; b'`).
 - [x] Narrow layout (`ui.narrow_width`, 64 columns or fewer; 0 never), as herdr's mobile layout (`app/narrow.rs`): drawn from a narrowed copy of the config (`Config::narrowed`: plain panes without boxes, insets or titles; no sidebar). A two-row header instead of the tab bar: the mode (when not NORMAL), the workspace with its state and machine, the window (`2/3`) and pane (`pane 1/2`); then the agents (waiting, working, done) or a message, and usage in what's left; a "switch" button on the right (`C-b w`, marked when an agent waits) opens the chooser over the whole screen. Only the focused pane shows (as if zoomed); resizing wide again brings the usual layout back. The e2e harness can resize its terminal (`Corgi::resize`, `spawn_sized`).
 - [x] `C-b e` (`edit-scrollback`): the pane's scrollback (libghostty's rows, history first) in a temp file, opened in `$VISUAL` / `$EDITOR` (else `vi`) at its end, in a popup; the file goes with it.
-- [ ] Peek: open a worker terminal (a child agent with no pane) as a popup, with an option to keep it as a window.
+- [x] Workers (`workers.rs`, `app/workers.rs`): agents with no pane, started from one (core's `parent`), are listed under it in the tree, the chooser and the agents list; a blocked one is in "Needs you", toasts, and is reached with `C-b a`; closing a pane lists the agents that end with it.
+- [x] Peek: a worker opens in a popup; `C-b x` hides it and leaves it running.
+  - [ ] An option to keep it as a window.
+- [ ] Project mode: a "Lead agent" choice in the new workspace dialog that starts an agent with a brief to split work among workers. Workers should be started with `--no-notify` and waited for with `hc wait` in the background: `hc send` types into the lead's input box, and joined a half-typed message there and submitted it (Claude Code 2.1.358, hc 0.1.19, 2026-12-28).
 
 ### M9: Hardening and release
 

@@ -709,9 +709,11 @@ impl App {
             .unwrap_or_else(|| addr.to_string())
     }
 
-    /// The most urgent agent status among a window's panes.
-    fn window_state(&self, w: &Window) -> Option<status::Agent> {
-        status::rollup(w.root.panes().into_iter().filter_map(|p| self.terminals.get(p)))
+    /// The most urgent agent status among a window's panes and their workers.
+    pub(super) fn window_state(&self, w: &Window) -> Option<status::Agent> {
+        let panes = w.root.panes();
+        let started = crate::workers::rollup(&self.workers(), &self.terminals, panes.iter().copied());
+        status::rollup(panes.into_iter().filter_map(|p| self.terminals.get(p))).max(started)
     }
 }
 

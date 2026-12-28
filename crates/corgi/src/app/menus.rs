@@ -120,6 +120,10 @@ fn machines_section() -> Section {
 impl App {
     /// The menu for `target` (a sidebar row, a tab, a pane), or for the focused pane.
     pub(super) fn open_menu(&mut self, target: Option<Target>) {
+        // A worker has no pane for the menu's commands to act on: show it instead.
+        if let Some(Target::Worker { addr, .. }) = &target {
+            return self.peek(addr);
+        }
         let here = || {
             let (ws, win) = self.active()?;
             let pane = self.window()?.focus.clone();
@@ -143,7 +147,7 @@ impl App {
             format!("{}:{name}", i + self.config.keys.preset.base_index())
         };
         let (title, sections) = match &t {
-            Target::Pane { ws, win, pane } => (
+            Target::Pane { ws, win, pane } | Target::Worker { ws, win, pane, .. } => (
                 format!("{} · {} · {}", self.pane_name(pane), win_label(ws, win), ws_label(ws)),
                 vec![pane_section(), window_section(), workspace_section(branch(ws))],
             ),

@@ -24,8 +24,11 @@ pub struct AgentRow {
 }
 
 impl AgentRow {
-    /// Its pane: where clicking or Enter on it goes.
+    /// Its pane, or the worker itself: where clicking or Enter on it goes.
     pub fn target(&self) -> Target {
+        if let Some(t @ Target::Worker { .. }) = &self.row.target {
+            return t.clone();
+        }
         Target::Pane {
             ws: self.ws.clone(),
             win: self.win.clone(),

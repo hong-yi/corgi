@@ -778,7 +778,7 @@ impl App {
         let Some((what, panes)) = self.closing(action) else {
             return false;
         };
-        let agents: Vec<String> = panes
+        let mut agents: Vec<String> = panes
             .iter()
             .filter_map(|p| {
                 let t = self.terminals.get(p)?;
@@ -793,6 +793,15 @@ impl App {
                 Some(format!("⚠ {} {doing} in {p}", crate::status::agent_name(t)))
             })
             .collect();
+        // Core ends what a terminal started when it ends.
+        agents.extend(crate::workers::ending_with(&self.terminals, &panes).iter().map(|t| {
+            let state = crate::workers::state(t).map(crate::status::word).unwrap_or_default();
+            format!(
+                "⚠ its worker {} ({state}) in {} ends too",
+                crate::status::agent_name(t),
+                t.address
+            )
+        }));
         let ask = match self.config.ui.confirm_close {
             ConfirmClose::Never => false,
             ConfirmClose::Always => true,

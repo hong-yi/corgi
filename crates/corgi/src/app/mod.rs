@@ -297,6 +297,8 @@ struct App {
     paste: Option<String>,
     /// The popup on screen, if any.
     popup: Option<popup::Popup>,
+    /// The worker peeked at last, and the pane that had focus then (`last_peeked`).
+    peeked: Option<(String, String)>,
     host_out: notify::HostOut,
     /// The mouse pressed in a pane (a selection, if it drags), and the last click (when, where,
     /// how many in a row), for double and triple clicks.
@@ -410,6 +412,7 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         usage: Default::default(),
         paste: None,
         popup: None,
+        peeked: None,
         host_out: notify::HostOut::new(cfg_host),
         machines: Vec::new(),
         hostname: hostname(),
@@ -783,6 +786,7 @@ impl App {
                 if let Some(t) = self.terminals.get(&addr).cloned() {
                     self.agent_changed(before.as_ref(), &t);
                 }
+                self.show_new_worker(before.as_ref(), &addr);
                 // Only a change counts: on first sight, when it changed isn't known.
                 let state = |t: &Terminal| t.status.as_ref().map(|s| s.state.clone());
                 if let Some(b) = &before
@@ -1699,6 +1703,7 @@ mod notify;
 mod paste;
 mod popup;
 mod usage;
+mod workers;
 mod worktrees;
 
 impl App {

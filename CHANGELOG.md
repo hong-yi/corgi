@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Agents: an agent that another one started without a pane (`hc run --bg claude "…"` from its pane) is listed in the sidebar and the chooser under the pane that started it. When it's blocked, it's in "Needs you", shows a toast, and `C-b a` goes to it. Going to one opens it in a popup, to watch or answer; `C-b x` hides the popup and leaves it running. Closing a pane says which agents end with it. See [agent status](docs/user/agent-status.md#agents-started-by-an-agent).
+
 ## [0.2.10] - 2026-12-29
 
 ### Fixed

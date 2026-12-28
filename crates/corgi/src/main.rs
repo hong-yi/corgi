@@ -40,6 +40,7 @@ mod tree;
 mod ui;
 mod usage;
 mod usage_sources;
+mod workers;
 mod worktree;
 mod worktrees;
 mod zoom_strip;

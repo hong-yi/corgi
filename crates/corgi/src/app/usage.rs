@@ -173,20 +173,24 @@ impl App {
         }
     }
 
-    /// Agents by state, across every workspace: working, waiting for you, finished unseen.
+    /// Agents by state, across every workspace, workers too: working, waiting for you, finished unseen.
     fn agents_reading(&self) -> Option<Reading> {
         let (mut working, mut blocked, mut done, mut idle) = (0, 0, 0, 0);
-        for s in &self.doc.workspaces {
-            for w in &s.windows {
-                for p in w.root.panes() {
-                    match self.terminals.get(p).and_then(crate::status::agent) {
-                        Some(Agent::Working) => working += 1,
-                        Some(Agent::Blocked) => blocked += 1,
-                        Some(Agent::Done) => done += 1,
-                        Some(Agent::Idle | Agent::Unknown) => idle += 1,
-                        None => {}
-                    }
-                }
+        let panes = self.doc.panes();
+        let own = panes
+            .iter()
+            .filter_map(|p| self.terminals.get(p).and_then(crate::status::agent));
+        let workers = self.workers();
+        let started = workers
+            .values()
+            .flatten()
+            .filter_map(|a| self.terminals.get(a).and_then(crate::workers::state));
+        for state in own.chain(started) {
+            match state {
+                Agent::Working => working += 1,
+                Agent::Blocked => blocked += 1,
+                Agent::Done => done += 1,
+                Agent::Idle | Agent::Unknown => idle += 1,
             }
         }
         if working + blocked + done + idle == 0 {

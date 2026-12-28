@@ -38,6 +38,8 @@ pub(super) struct Popup {
     pub tmp: Option<std::path::PathBuf>,
     /// A `-P` popup's `toggle_id`: its key hides it rather than closing it.
     pub toggle: Option<String>,
+    /// A worker being peeked at (`App::peek`): closing it only takes it off the screen.
+    pub peek: bool,
 }
 
 /// What `display-popup` asked for, before its terminal exists.
@@ -132,6 +134,7 @@ impl App {
             prefix: false,
             tmp: ask.tmp,
             toggle: ask.toggle,
+            peek: false,
         });
         self.mode = Mode::Popup;
         // It ended before it was shown.
@@ -186,7 +189,7 @@ impl App {
         }
     }
 
-    /// A `-P` popup out of sight: its pane goes, its terminal stays in core for `toggle_popup`.
+    /// A `-P` popup, or a worker peeked at, out of sight: its pane goes, its terminal stays in core.
     pub(super) fn hide_popup(&mut self) {
         let Some(p) = self.popup.take() else { return };
         if let Some(pane) = self.panes.get_mut(&p.addr) {
@@ -228,6 +231,9 @@ impl App {
     }
 
     pub(super) fn close_popup(&mut self) {
+        if self.popup.as_ref().is_some_and(|p| p.peek) {
+            return self.hide_popup();
+        }
         let Some(p) = self.popup.take() else { return };
         self.panes.remove(&p.addr);
         let live = self.terminals.get(&p.addr).is_some_and(|t| t.is_live());
@@ -300,6 +306,7 @@ impl App {
         } else if pop.prefix {
             match pop.toggle.as_deref().and_then(|id| self.toggle_key(id)) {
                 Some(key) => title.push_str(&format!("· {key} hides, x closes, C-b sends C-b ")),
+                None if pop.peek => title.push_str("· x hides (it keeps running), C-b sends C-b "),
                 None => title.push_str("· x closes, C-b sends C-b "),
             }
         }

@@ -103,6 +103,18 @@ blocked  >  done  >  working  >  idle  >  unknown
 
 So a workspace with one agent working and another waiting for you shows as blocked. Done ranks above working: a finished result you haven't seen needs you more than an agent that's still busy.
 
+## Agents started by an agent
+
+An agent can start others through core, for example with `hc run --bg claude "…"`. Those **workers** have no pane, but core records who started them, so corgi lists each one under the pane it came from, in the sidebar's tree, the chooser (`C-b w`) and the agents list. The window opens in the tree when its first worker appears. A worker of a worker is listed under the same pane.
+
+A worker's status differs in one way: it is never **done**. A finished turn is for the agent that started it to look at, so it shows as idle and makes no toast. When a worker is **blocked** it needs you like any other: it is in "Needs you", shows a toast, counts in its window's and workspace's state, and `C-b a` goes to it.
+
+Going to a worker (a click, `Enter`, `C-b a`, its toast) opens it in a popup over the panes. What you type goes to it. `C-b x` hides the popup and leaves the worker running. To give it a window instead, run `corgi attach <address>`.
+
+Core ends an agent's workers when its terminal ends, unless they were started with `--outlive-parent`. Before you close a pane, corgi lists the agents started from it.
+
+Programs that report no status, such as a build an agent runs in the background, aren't listed.
+
 ## Jump to an agent
 
 | Key (tmux preset) | Command | Goes to |

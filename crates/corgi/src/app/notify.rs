@@ -40,12 +40,14 @@ impl HostOut {
 impl App {
     /// Whether you're looking at `pane` right now.
     fn looking_at(&self, pane: &str) -> bool {
-        self.host_focus && self.sidebar_focus.is_none() && self.window().is_some_and(|w| w.focus == pane)
+        let peeking = self.popup.as_ref().is_some_and(|p| p.peek && p.addr == pane);
+        self.host_focus && (peeking || self.sidebar_focus.is_none() && self.window().is_some_and(|w| w.focus == pane))
     }
 
-    /// `workspace:index` of the window `pane` is in.
+    /// `workspace:index` of the window `pane` is in (a worker: the pane it works for).
     fn whereabouts(&self, pane: &str) -> String {
-        let Some((si, wi)) = self.doc.locate(pane) else {
+        let at = self.doc.locate(pane);
+        let Some((si, wi)) = at.or_else(|| self.doc.locate(&self.worker_owner(pane)?)) else {
             return String::new();
         };
         format!("{}:{wi}", self.ws_label(&self.doc.workspaces[si]))
@@ -68,11 +70,17 @@ impl App {
 
     /// A terminal's record changed from `before`: toast if its agent now needs you or finished.
     pub(super) fn agent_changed(&mut self, before: Option<&Terminal>, after: &Terminal) {
-        if !self.config.notifications.agents || self.doc.locate(&after.address).is_none() {
+        if !self.config.notifications.agents {
             return;
         }
-        let was = before.and_then(status::agent);
-        let now = status::agent(after);
+        // A worker's finished turn is its lead's to hear about; when it's blocked, it needs you.
+        let state = match self.doc.locate(&after.address) {
+            Some(_) => status::agent,
+            None if self.worker_owner(&after.address).is_some() => crate::workers::state,
+            None => return,
+        };
+        let was = before.and_then(state);
+        let now = state(after);
         // Done again after a new turn counts too: `turn` moved on.
         let new_turn = before.is_none_or(|b| b.turn < after.turn);
         let kind = match now {
@@ -143,6 +151,7 @@ impl App {
                 self.toasts.dismiss_pane(&p);
                 self.show_terminal(&p);
             }
+            Some(p) if self.worker_owner(&p).is_some() => self.peek(&p),
             Some(p) => {
                 self.toasts.dismiss_pane(&p);
             }

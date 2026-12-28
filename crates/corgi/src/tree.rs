@@ -25,6 +25,13 @@ pub enum Target {
         win: String,
         pane: String,
     },
+    /// An agent with no pane of its own (`addr`), started from `pane` (see `crate::workers`).
+    Worker {
+        ws: String,
+        win: String,
+        pane: String,
+        addr: String,
+    },
 }
 
 /// Which rows are open. Workspaces start open (show their windows); windows start closed.
@@ -48,7 +55,7 @@ impl Fold {
             Target::Repo(r) => !self.closed_repos.contains(r),
             Target::Workspace(id) => !self.closed_workspaces.contains(id),
             Target::Window { win, .. } => self.open_windows.contains(win),
-            Target::Pane { .. } => false,
+            Target::Pane { .. } | Target::Worker { .. } => false,
         }
     }
 
@@ -78,7 +85,7 @@ impl Fold {
             Target::Window { win, .. } => {
                 self.open_windows.remove(win);
             }
-            Target::Pane { .. } => {}
+            Target::Pane { .. } | Target::Worker { .. } => {}
         }
     }
 
@@ -195,6 +202,8 @@ impl Label {
 pub struct Inputs<'a> {
     pub doc: &'a Doc,
     pub terminals: &'a BTreeMap<String, Terminal>,
+    /// Each pane's workers, listed under it.
+    pub workers: &'a crate::workers::Workers,
     /// A pane's display name: its name, an agent's summary, else its title or program.
     pub name: &'a dyn Fn(&str) -> String,
     pub branches: &'a std::collections::HashMap<String, String>,
@@ -327,7 +336,29 @@ fn pane_row(
     }
 }
 
-/// Every pane with an agent, folded away or not, in the tree's order (repositories, their
+/// The rows of the workers started from pane `p`.
+fn worker_rows(
+    i: &Inputs,
+    s: &crate::model::Workspace,
+    w: &crate::model::Window,
+    label: &str,
+    window: &str,
+    p: &String,
+) -> Vec<Row> {
+    let row = |addr: &String| Row {
+        target: Some(Target::Worker {
+            ws: s.id.clone(),
+            win: w.id.clone(),
+            pane: p.clone(),
+            addr: addr.clone(),
+        }),
+        state: i.terminals.get(addr).and_then(crate::workers::state),
+        ..pane_row(i, s, w, label, window, addr)
+    };
+    i.workers.get(p).into_iter().flatten().map(row).collect()
+}
+
+/// Every pane with an agent and every worker, folded away or not, in the tree's order (repositories, their
 /// workspaces, windows, panes as made).
 pub fn agents(i: &Inputs) -> Vec<Row> {
     let mut out = Vec::new();
@@ -335,10 +366,11 @@ pub fn agents(i: &Inputs) -> Vec<Row> {
         let (s, label) = (m.s, &m.label.full);
         for (wi, w) in s.windows.iter().enumerate() {
             for p in made_order(w.root.panes()) {
-                if i.terminals.get(p).and_then(status::agent).is_none() {
-                    continue;
+                let window = window_label(i, wi, w);
+                if i.terminals.get(p).and_then(status::agent).is_some() {
+                    out.push(pane_row(i, s, w, label, &window, p));
                 }
-                out.push(pane_row(i, s, w, label, &window_label(i, wi, w), p));
+                out.extend(worker_rows(i, s, w, label, &window, p));
             }
         }
     }
@@ -412,26 +444,33 @@ pub fn rows(i: &Inputs, fold: &Fold, filter: &str) -> Vec<Row> {
 /// matches nothing in it. A heading the filter matches shows all its workspaces.
 fn group_rows(i: &Inputs, g: &Group, fold: &Fold, filter: &str, shift: u8, down: bool) -> Vec<Row> {
     let target = Target::Repo(g.key.clone());
-    let terms: Vec<&Terminal> = g
+    let panes: Vec<&String> = g
         .members
         .iter()
         .flat_map(|m| m.s.windows.iter())
         .flat_map(|w| w.root.panes())
-        .filter_map(|p| i.terminals.get(p))
+        .collect();
+    let states: Vec<Agent> = panes
+        .iter()
+        .filter_map(|p| i.terminals.get(*p).and_then(status::agent))
+        .chain(
+            panes
+                .iter()
+                .filter_map(|p| i.workers.get(*p))
+                .flatten()
+                .filter_map(|a| i.terminals.get(a).and_then(crate::workers::state)),
+        )
         .collect();
     let mut heading = Row {
         foldable: true,
         open: fold.is_open(&target),
         target: Some(target),
         depth: shift,
-        state: status::rollup(terms.iter().copied()),
+        state: states.iter().copied().max(),
         workspace: last_part(&g.key),
         folder: folder_of(&g.key),
         machine: g.members[0].s.machine.clone(),
-        waiting: terms
-            .iter()
-            .filter(|t| status::agent(t) == Some(Agent::Blocked))
-            .count(),
+        waiting: states.iter().filter(|s| **s == Agent::Blocked).count(),
         down,
         ..Default::default()
     };
@@ -466,13 +505,17 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
     let label = m.label.full.clone();
     let ws_current = s.id == i.current.0;
     let mut ws_terms = Vec::new();
+    let mut ws_state = None;
     let mut windows = Vec::new();
     for (wi, w) in s.windows.iter().enumerate() {
         let window = window_label(i, wi, w);
         let win_current = ws_current && w.id == i.current.1;
         let mut panes = Vec::new();
         let mut win_terms = Vec::new();
-        for p in made_order(w.root.panes()) {
+        let made = made_order(w.root.panes());
+        let count = made.len();
+        let mut workers = 0;
+        for p in made {
             let t = i.terminals.get(p);
             if let Some(t) = t {
                 win_terms.push(t);
@@ -483,26 +526,33 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
                 current: win_current && p.as_str() == i.current.2,
                 ..pane_row(i, s, w, &label, &window, p)
             });
+            // Under their pane; a window's only pane has no row, so there under the window.
+            let depth = shift + if count > 1 { 3 } else { 2 };
+            let started = worker_rows(i, s, w, &label, &window, p);
+            workers += started.len();
+            panes.extend(started.into_iter().map(|r| Row { depth, ..r }));
         }
+        let state = status::rollup(win_terms).max(crate::workers::rollup(i.workers, i.terminals, w.root.panes()));
+        ws_state = ws_state.max(state);
         let target = Target::Window {
             ws: s.id.clone(),
             win: w.id.clone(),
         };
         windows.push((
             Row {
-                foldable: panes.len() > 1,
-                open: panes.len() > 1 && fold.is_open(&target),
+                foldable: count > 1 || workers > 0,
+                open: (count > 1 || workers > 0) && fold.is_open(&target),
                 target: Some(target),
                 depth: 1 + shift,
                 current: win_current,
-                state: status::rollup(win_terms),
+                state,
                 workspace: label.clone(),
                 machine: s.machine.clone(),
                 window,
-                idle: w.name.is_none() && panes.len() == 1 && panes[0].idle,
-                panes: panes.len(),
+                idle: w.name.is_none() && count == 1 && panes[0].idle,
+                panes: count,
                 shape: w.root.shape(),
-                zoomed: w.zoomed && panes.len() > 1,
+                zoomed: w.zoomed && count > 1,
                 ..Default::default()
             },
             panes,
@@ -525,7 +575,7 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
         target: Some(target),
         depth: shift,
         current: ws_current,
-        state: status::rollup(ws_terms),
+        state: ws_state,
         workspace: m.shown.clone(),
         full: label,
         branch: i.branches.get(folder).cloned(),
@@ -541,10 +591,11 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
         out.push(ws_row);
         if open {
             for (w, panes) in windows {
-                let show = w.open;
+                let (show, only) = (w.open, w.panes == 1);
                 out.push(w);
                 if show {
-                    out.extend(panes);
+                    // Its only pane is the window's own row: just its workers.
+                    out.extend(panes.into_iter().skip(usize::from(only)));
                 }
             }
         }
@@ -649,6 +700,7 @@ mod tests {
         let i = Inputs {
             doc: &d,
             terminals: &t,
+            workers: &Default::default(),
             name: &name,
             branches: &b,
             current: ("s1", "w1", "t2"),
@@ -676,6 +728,7 @@ mod tests {
         let i = Inputs {
             doc: &d,
             terminals: &t,
+            workers: &Default::default(),
             name: &name,
             branches: &b,
             current: ("s1", "w1", "t2"),
@@ -757,6 +810,7 @@ mod tests {
         let i = Inputs {
             doc: &d,
             terminals: &t,
+            workers: &Default::default(),
             name: &name,
             branches: &b,
             current: ("s1", "w1", "t2"),
@@ -830,6 +884,75 @@ mod tests {
     }
 
     #[test]
+    fn workers_are_listed_under_what_started_them() {
+        let (d, mut t, b) = (doc(), terms(), HashMap::new());
+        for (addr, parent, state) in [("t5", "t1", "working"), ("t6", "t3", "blocked"), ("t7", "t3", "done")] {
+            t.insert(
+                addr.into(),
+                Terminal {
+                    address: addr.into(),
+                    state: "live".into(),
+                    parent: Some(parent.into()),
+                    turn: 1,
+                    status: Some(Status {
+                        state: state.into(),
+                        app: Some(format!("w-{addr}")),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+        }
+        let workers = crate::workers::of(&d, &t);
+        let name = |p: &str| format!("sh-{p}");
+        let i = Inputs {
+            doc: &d,
+            terminals: &t,
+            workers: &workers,
+            name: &name,
+            branches: &b,
+            current: ("s1", "w1", "t2"),
+            repos: &HashMap::new(),
+            label: &|s| Label::plain(s.label()),
+            folder: &|s| s.folder.clone(),
+            machines: &[],
+            host: "mac",
+            base: 0,
+        };
+        let mut f = Fold::default();
+        for win in ["w1", "w2"] {
+            f.toggle(&Target::Window {
+                ws: "s1".into(),
+                win: win.into(),
+            });
+        }
+        let r = rows(&i, &f, "");
+        assert_eq!(
+            texts(&r)[..9],
+            [
+                "▾corgi",
+                "  ▾corgi",
+                "    ▾0",
+                "       sh-t1",
+                "         w-t5",
+                "       claude-code",
+                "    ▾1:sh-t3",
+                "       w-t6",
+                "       w-t7"
+            ],
+            "under its pane; under the window when that's its only pane"
+        );
+        assert_eq!(r[0].waiting, 2, "t2 and the worker t6");
+        assert_eq!(r[6].state, Some(Agent::Blocked), "its worker waits for you");
+        assert_eq!(r[6].panes, 1);
+        assert_eq!(r[8].state, Some(Agent::Idle), "finished: its lead's to look at");
+        let names: Vec<String> = agents(&i).into_iter().map(|r| r.agent).collect();
+        assert_eq!(names, ["w-t5", "claude-code", "w-t6", "w-t7"]);
+        let found = rows(&i, &Fold::default(), "w-t6");
+        assert_eq!(found.last().unwrap().agent, "w-t6", "the filter finds it folded away");
+    }
+
+    #[test]
     fn agents_go_in_the_tree_s_order() {
         let a = with_worktree(agents);
         assert_eq!(a.len(), 1);
@@ -859,6 +982,7 @@ mod tests {
         let i = Inputs {
             doc: &d,
             terminals: &t,
+            workers: &Default::default(),
             name: &name,
             branches: &b,
             current: ("s1", "w1", "t2"),
@@ -957,6 +1081,7 @@ mod tests {
         let i = Inputs {
             doc: &d,
             terminals: &t,
+            workers: &Default::default(),
             name: &name,
             branches: &b,
             current: ("s1", "w1", "t2"),
@@ -1035,6 +1160,7 @@ mod tests {
         let i = Inputs {
             doc: &d,
             terminals: &t,
+            workers: &Default::default(),
             name: &name,
             branches: &b,
             current: ("s0", "w0", "t0"),

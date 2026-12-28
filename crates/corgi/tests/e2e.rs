@@ -2389,6 +2389,84 @@ fn popups_run_shell_and_the_scrollback_in_an_editor() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+/// An agent another one starts (`hc run --bg` from its pane) has no pane: it's listed under the
+/// pane that started it, says when it needs you, and is answered in a popup.
+#[test]
+fn a_worker_is_listed_peeked_at_and_ends_with_its_lead() {
+    let Some(core) = Core::start("wk") else { return };
+    core.config("[notifications]\nduration = \"30s\"\n");
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("Workspaces", 10);
+    h.wait_for("$", 10);
+    let lead = live(&core)[0].clone();
+    // It asks (msg: "Allow rm?"), and once answered works on. Perl, since a terminal that is a
+    // shell with nothing else in front counts as no agent.
+    let start = |name: &str| {
+        let script = format!(
+            "$|=1; print \"\\e]7501;state=blocked:app={name}:msg=QWxsb3cgcm0/\\e\\\\ask-{name}\\n\"; $x=<STDIN>; \
+             print \"\\e]7501;state=working:app={name}\\e\\\\got-$x\"; sleep 600"
+        );
+        core.hc(&["run", "--bg", "--no-notify", "--parent", &lead, "perl", "-e", &script]);
+    };
+    let gone = |h: &Corgi, what: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while h.screen().iter().any(|l| l.contains(what)) {
+            assert!(Instant::now() < end, "{what} stayed:\n{}", h.screen().join("\n"));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let sidebar = |h: &Corgi, what: &str| {
+        h.screen()
+            .iter()
+            .filter(|l| l.chars().take(26).collect::<String>().contains(what))
+            .count()
+    };
+    start("helper-a");
+    h.wait_for("helper-a needs you", 10);
+    let s = h.wait_for("Needs you", 10);
+    assert_eq!(
+        sidebar(&h, "Allow rm?"),
+        2,
+        "in the tree and in Needs you:\n{}",
+        s.join("\n")
+    );
+    start("helper-b");
+    h.wait_for("helper-b needs you", 10);
+
+    // C-b a: the first worker, in a popup; its toast goes, and what's typed answers it.
+    h.typ("\x02a");
+    h.wait_for("ask-helper-a", 10);
+    h.wait_for(" POPUP ", 10);
+    gone(&h, "helper-a needs you");
+    h.typ("yes\r");
+    h.wait_for("got-yes", 10);
+    // C-b x hides it, still running.
+    h.typ("\x02");
+    h.wait_for("x hides", 10);
+    h.typ("x");
+    gone(&h, "got-yes");
+    h.wait_for(" NORMAL ", 10);
+    assert_eq!(live(&core).len(), 3);
+
+    // The next that needs you is the other one. Hidden unanswered, it still does.
+    h.typ("\x02a");
+    h.wait_for("ask-helper-b", 10);
+    h.typ("\x02x");
+    gone(&h, "ask-helper-b");
+    assert!(sidebar(&h, "Allow rm?") > 0, "{}", h.screen().join("\n"));
+
+    // Closing the lead's pane says what ends with it, and it does.
+    h.typ("\x02x");
+    h.wait_for("its worker helper-a (working)", 10);
+    h.wait_for("its worker helper-b (waiting)", 10);
+    h.typ("y");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !live(&core).is_empty() {
+        assert!(Instant::now() < end, "left: {:?}", live(&core));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn a_toggled_popup_hides_and_comes_back() {
     let Some(core) = Core::start("tg") else { return };

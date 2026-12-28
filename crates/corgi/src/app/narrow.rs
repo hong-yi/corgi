@@ -44,12 +44,7 @@ impl App {
         let (ws, win) = self.active().unwrap_or_default();
         match self.doc.workspace(&ws) {
             Some(s) => {
-                let terms = s
-                    .windows
-                    .iter()
-                    .flat_map(|w| w.root.panes())
-                    .filter_map(|p| self.terminals.get(p));
-                if let Some(a) = status::rollup(terms) {
+                if let Some(a) = s.windows.iter().filter_map(|w| self.window_state(w)).max() {
                     let g = status::glyph(a, self.config.ui.indicators);
                     spans.push(Span::styled(format!(" {g}"), base.fg(status::color(a, &t))));
                 }
