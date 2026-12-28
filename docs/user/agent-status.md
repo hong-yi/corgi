@@ -66,7 +66,21 @@ Each workspace becomes a space and each window a tab, with its panes in it, shel
 - corgi shares each pane once. If you take one off the desktop app's screen without ending it, corgi doesn't put it back.
 - Turning `share` off stops sharing new panes. The desktop app keeps those it has.
 
-To share a single pane instead, leave the setting off and label its terminal: `hc label t7 herdr.space=work`.
+The other way round, corgi leaves the app's terminals alone by default. To show them in corgi, including those opened from the app on another computer that's connected to this one, set:
+
+```toml
+[desktop]
+adopt = true
+```
+
+Each space becomes a workspace and each tab a window. A new tab in a space that's already in corgi goes to that workspace.
+
+- **Closing one in corgi ends its program**, so it closes in the app too.
+- Once in corgi, it's a pane like any other: it stays if you take it off the app's screen, and corgi won't start inside it.
+- Terminals running corgi, and those on corgi's other machines, aren't added.
+- Turning `adopt` off stops adding new ones. Those already in corgi stay.
+
+To share a single pane with the app instead, leave `share` off and label its terminal: `hc label t7 herdr.space=work`. To add a single terminal to corgi, leave `adopt` off and run `corgi attach t7`.
 
 ## Where status shows
 

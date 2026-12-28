@@ -161,6 +161,9 @@ pub struct Desktop {
     /// Show every pane there too: a space per workspace, a tab per window. Off by default,
     /// since closing one there ends its program.
     pub share: bool,
+    /// Show the app's terminals here too: a workspace per space, a window per tab. Off by
+    /// default, since closing one here ends its program there.
+    pub adopt: bool,
 }
 
 /// Images pasted into panes.

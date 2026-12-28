@@ -844,19 +844,42 @@ impl App {
             return;
         }
         for (addr, labels) in crate::desktop::unshared(&self.doc, &self.terminals) {
-            if let Some(t) = self.terminals.get_mut(&addr) {
-                t.labels.extend(labels.clone());
-            }
-            let c = self.client.clone();
-            tokio::spawn(async move {
-                if let Err(e) = c
-                    .call("terminal.label", json!({"terminal": addr, "labels": labels}))
-                    .await
-                {
-                    tracing::warn!("share {addr}: {e}");
-                }
-            });
+            self.write_labels(addr, labels);
         }
+    }
+
+    /// `desktop.adopt`: give the herdr desktop app's terminals a place in the layout. True when
+    /// that changed it.
+    pub(super) fn adopt_from_app(&mut self) -> bool {
+        if !self.config.desktop.adopt || !self.loaded || self.conn != Conn::Up {
+            return false;
+        }
+        let adopted = crate::desktop::adopt(&mut self.doc, &self.terminals, self.myself.as_deref());
+        if adopted.is_empty() {
+            return false;
+        }
+        self.dirty = true;
+        for (addr, labels) in adopted {
+            tracing::info!("adopted {addr} from the desktop app");
+            self.write_labels(addr, labels);
+        }
+        true
+    }
+
+    /// Label a terminal, here at once and then in core.
+    fn write_labels(&mut self, addr: String, labels: std::collections::BTreeMap<String, String>) {
+        if let Some(t) = self.terminals.get_mut(&addr) {
+            t.labels.extend(labels.clone());
+        }
+        let c = self.client.clone();
+        tokio::spawn(async move {
+            if let Err(e) = c
+                .call("terminal.label", json!({"terminal": addr, "labels": labels}))
+                .await
+            {
+                tracing::warn!("label {addr}: {e}");
+            }
+        });
     }
 
     /// A `-c` folder with `~` as home: this machine's here; on another machine its own home,

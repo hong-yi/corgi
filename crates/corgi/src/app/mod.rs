@@ -808,6 +808,11 @@ impl App {
                     // tmux: a pane closes when its program exits.
                     self.close_pane(&addr);
                 }
+                if self.adopt_from_app() {
+                    self.sync();
+                    // The new workspace's branch and checkout.
+                    self.tick();
+                }
             }
             Applied::Removed(addr) => {
                 self.terminals.remove(&addr);
@@ -876,6 +881,7 @@ impl App {
         for (addr, ws, win) in relabel {
             self.label(&addr, &ws, &win);
         }
+        self.adopt_from_app();
         if !self.doc.workspaces.is_empty() {
             self.booted = true;
         } else if self.booted {
@@ -1079,6 +1085,7 @@ impl App {
             self.save_view();
         }
         self.usage_target();
+        self.adopt_from_app();
         self.share_panes();
         let rects = self.rects();
         let focus = self.window().map(|w| w.focus.clone());

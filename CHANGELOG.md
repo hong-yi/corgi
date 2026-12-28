@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop app: `desktop.adopt = true` shows the herdr desktop app's terminals in corgi, including those opened from another machine's app connected to this one: a workspace per space, a window per tab. Off by default, since closing one in corgi ends its program. See [the herdr desktop app](docs/user/agent-status.md#in-the-herdr-desktop-app).
+
 ## [0.2.7] - 2026-12-26
 
 ### Fixed

@@ -204,6 +204,10 @@ images = "remote"
 # window. Closing one there ends the program in it. Turning this off again leaves
 # the panes it already has.
 share = false
+# Show the desktop app's terminals on this machine in corgi too: a workspace per
+# space, a window per tab. Closing one here ends the program in it. Turning this
+# off again leaves the ones already here.
+adopt = false
 
 [worktrees]
 # Where the New Workspace dialog's git worktrees go:

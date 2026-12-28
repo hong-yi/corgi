@@ -565,6 +565,62 @@ fn panes_are_shared_with_the_desktop_app() {
     h.wait_for("still-42", 10);
 }
 
+/// `desktop.adopt`: the herdr desktop app's terminals get a place in corgi.
+#[test]
+fn the_desktop_apps_terminals_are_adopted() {
+    let Some(core) = Core::start("da") else { return };
+    let label = |t: &str, k: &str| {
+        core.hc(&["get", t, "--json"])["labels"][k]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < end, "never: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let app_terminal = |tab: &str| {
+        let had = live(&core);
+        core.hc(&["run", "--bg", "sh"]);
+        until("the app's terminal", &|| live(&core).len() == had.len() + 1);
+        let t = live(&core).into_iter().find(|t| !had.contains(t)).unwrap();
+        core.hc(&["label", &t, "herdr.space=sp1", &format!("herdr.tab={tab}")]);
+        t
+    };
+
+    // Off by default: left alone.
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    until("a first pane", &|| live(&core).len() == 1);
+    let own = live(&core)[0].clone();
+    let one = app_terminal("a");
+    h.typ("echo off-$((40+2))\r");
+    h.wait_for("off-42", 10);
+    assert_eq!(label(&one, "corgi.workspace"), "");
+
+    // Turned on by a reload: it gets a workspace, and what's on screen stays.
+    core.config("[desktop]\nadopt = true\n");
+    h.typ("\x02R");
+    h.wait_for("config reloaded", 10);
+    until("the app's terminal adopted", &|| {
+        !label(&one, "corgi.workspace").is_empty()
+    });
+    assert_ne!(label(&one, "corgi.workspace"), label(&own, "corgi.workspace"));
+    h.typ("echo here-$((40+2))\r");
+    h.wait_for("here-42", 10);
+
+    // One opened while corgi runs: another tab of that space is a window of that workspace.
+    let two = app_terminal("b");
+    until("the second adopted", &|| !label(&two, "corgi.workspace").is_empty());
+    assert_eq!(label(&two, "corgi.workspace"), label(&one, "corgi.workspace"));
+    assert_ne!(label(&two, "corgi.window"), label(&one, "corgi.window"));
+    // The app's own place for it is untouched.
+    assert_eq!(label(&two, "herdr.space"), "sp1");
+}
+
 #[test]
 fn shell_detach_reattach_restart_and_exit() {
     let Some(core) = Core::start("m") else { return };

@@ -329,7 +329,8 @@ impl Doc {
         r
     }
 
-    fn adopt(&mut self, addr: &str, ws: &str, win: &str, cwd: &str) {
+    /// Place a terminal in this workspace and window, made if they aren't there. What was active stays so.
+    pub fn adopt(&mut self, addr: &str, ws: &str, win: &str, cwd: &str) {
         if self.workspace(ws).is_none() {
             self.add_workspace(
                 ws.into(),

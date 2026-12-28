@@ -35,7 +35,7 @@ At startup an error stops corgi before it takes the screen, printing `corgi: <fi
 
 `C-b R` (`source-file`) reads the same file again. The theme, keys, sidebar, tab bar, panes, notifications and usage segments change at once; usage segments start reading again. The sidebar goes back to its configured `mode` (undoing `C-b b`); a width you set by dragging or with keys still applies.
 
-Turning `desktop.share` on shares the panes you have at once. Turning it off stops sharing new ones; the desktop app keeps those it has.
+Turning `desktop.share` on shares the panes you have at once. Turning it off stops sharing new ones; the desktop app keeps those it has. `desktop.adopt` works the same way for the app's terminals in corgi.
 
 `ui.mouse` applies on reload too: corgi takes the mouse from your terminal, or gives it back, at once.
 
@@ -184,6 +184,7 @@ See [notifications](notifications.md).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `share` | bool | `false` | Show every pane in the herdr desktop app too: a space per workspace, a tab per window. Closing one there ends its program. See [the herdr desktop app](agent-status.md#in-the-herdr-desktop-app). |
+| `adopt` | bool | `false` | Show the desktop app's terminals on this machine in corgi too: a workspace per space, a window per tab. Closing one in corgi ends its program. See [the herdr desktop app](agent-status.md#in-the-herdr-desktop-app). |
 
 ## `[worktrees]`
 
