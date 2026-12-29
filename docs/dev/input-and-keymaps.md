@@ -54,6 +54,8 @@ Timing (`app/keyboard.rs`):
 - A binding with `repeat` (tmux `bind -r`) in the prefix table enters `Mode::Repeat(now + repeat_time)`; default
   500 ms (`keys.repeat_time`). Within it, repeatable prefix keys run without the prefix and extend the window; any
   other key is handled as a normal key. The loop wakes when the window ends so the PREFIX badge goes.
+- `Mode::Repeat` and `Mode::Panes` (`C-b q`) go back to Normal at the first input after their time is up, or at
+  once when the mouse is used (`App::end_timed_mode`), so the mouse reaches the pane's program.
 - In `Mode::Table(name)`, a repeatable binding keeps the table; another runs once and returns to Normal. Esc or
   Enter leaves; the prefix key switches to prefix mode.
 

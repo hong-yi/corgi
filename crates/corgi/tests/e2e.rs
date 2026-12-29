@@ -3026,6 +3026,52 @@ fn programs_that_ask_get_the_mouse() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+/// A repeatable prefix key (select or resize a pane) and `C-b q` wait a moment for another key.
+/// The mouse doesn't: it reaches the program in that moment and after it, with no key pressed
+/// in between.
+#[test]
+fn the_mouse_works_after_a_repeatable_key() {
+    let Some(core) = Core::start("mr") else { return };
+    core.config(
+        "[sidebar]\nmode = \"hidden\"\n[tab_bar]\nstyle = \"plain\"\nposition = \"top\"\n\
+         [panes]\nstyle = \"plain\"\ntitle = \"off\"\nseparate = false\ninset = 0\n",
+    );
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("$", 10);
+    let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+    // Prints the `n` bytes it's sent (ESC as E), with mouse reports on.
+    let listen = |h: &mut Corgi, n: usize, done: &str| {
+        h.typ(&format!(
+            "clear; printf '\\033[?1002h\\033[?1006h'; stty -echo -icanon; echo rea''dy; head -c {n} | tr '\\033' E; \
+             printf '\\033[?1002l\\033[?1006l'; stty sane; echo ' {done}'\r"
+        ));
+        h.wait_for("ready", 10);
+        pause(200);
+    };
+    // The key, then how long until the wheel turns: the repeat window is 500 ms, `C-b q`'s 1 s.
+    let cases = [
+        ("\x02\x1b[C", 800, "select"),
+        ("\x02\x1b[1;5C", 800, "resize"),
+        ("\x02\x1b[C", 100, "at-once"),
+        ("\x02q", 1300, "numbers"),
+    ];
+    for (key, wait, name) in cases {
+        listen(&mut h, 11, name);
+        h.typ(key);
+        pause(wait);
+        h.typ("\x1b[<65;11;6M");
+        h.wait_for(&format!("E[<65;11;5M {name}"), 5);
+    }
+    // Once the numbers have gone by themselves, a key is the program's too.
+    listen(&mut h, 1, "typed");
+    h.typ("\x02q");
+    pause(1300);
+    h.typ("x");
+    h.wait_for("x typed", 5);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
 /// Recovery: the core restarts under corgi (as after `hc update`: programs keep running);
 /// corgi reconnects, and the same shell, with what it printed, takes keys again.
 #[test]

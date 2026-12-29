@@ -1575,7 +1575,20 @@ impl App {
         }
     }
 
+    /// The modes that wait a moment for a key (the repeat window, the pane numbers) end when
+    /// their time is up, or at once when the mouse is used: it isn't theirs to keep.
+    fn end_timed_mode(&mut self, ev: &Event) {
+        let (Mode::Repeat(until) | Mode::Panes(until)) = self.mode else {
+            return;
+        };
+        let used = matches!(ev, Event::Mouse(m) if !matches!(m.kind, MouseEventKind::Moved));
+        if used || Instant::now() >= until {
+            self.mode = Mode::Normal;
+        }
+    }
+
     fn input_event(&mut self, ev: Event) {
+        self.end_timed_mode(&ev);
         match ev {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 if self.window().is_none() {
