@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-29
+
 ### Fixed
 
 - Mouse: the wheel and clicks reach the program in a pane after `C-b` with an arrow (select a pane), `C-b C-←` and the other resize keys, or `C-b q`. corgi kept the mouse to itself until you pressed another key, so a panel in Claude Code, for example, couldn't be scrolled or closed with the mouse.
