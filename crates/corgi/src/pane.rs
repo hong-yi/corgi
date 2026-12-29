@@ -47,9 +47,13 @@ pub struct Pane {
     /// Output used since the last credit (for this stream).
     owed: u32,
     /// Whether this corgi is the one in use, so its sizes go to core. A RESIZE gives the
-    /// terminal this viewer's size, whoever had it: one you aren't using keeps its sizes.
+    /// terminal this viewer's size, whoever had it: one you aren't using keeps its sizes,
+    /// unless the terminal is at its size anyway (`ours`).
     claims: bool,
-    /// Laid out at a size core wasn't told of, while not claiming.
+    /// The terminal is at the size it has here, as far as core has said: no other viewer has it,
+    /// so a new size takes it from no one, in use or not.
+    ours: bool,
+    /// Laid out at a size core wasn't told of, while another viewer had the terminal.
     unsent: bool,
     /// Sizes the program had until a moment ago (`NOTICE`), and when each ended.
     left: Vec<((u16, u16), Instant)>,
@@ -78,6 +82,7 @@ impl Pane {
             focused: true,
             pending: Vec::new(),
             claims: true,
+            ours: false,
             unsent: false,
             left: Vec::new(),
             taken: None,
@@ -159,11 +164,12 @@ impl Pane {
         self.left.clear();
         self.taken = None;
         self.unnoticed = changed.map(|t| t + NOTICE).filter(|t| Instant::now() < *t);
+        self.ours = (record.cols, record.rows) == asked;
         self.record = Some(record);
         if self.size != asked {
             // Laid out again while the attach was in flight.
             self.vt.resize(self.size.0, self.size.1)?;
-            if self.claims {
+            if self.claims || self.ours {
                 tx.resize(self.size.0, self.size.1);
             } else {
                 self.unsent = true;
@@ -241,7 +247,7 @@ impl Pane {
     /// a size it can't mistake for the one it drew for. Only on the alternate screen: the main
     /// one reflows, and nothing is lost.
     fn fit(&mut self, again: bool) -> anyhow::Result<()> {
-        let short = again && self.claims && self.tx.is_some() && self.size.1 > 1 && self.vt.alternate();
+        let short = again && (self.claims || self.ours) && self.tx.is_some() && self.size.1 > 1 && self.vt.alternate();
         self.short_until = short.then(|| Instant::now() + NOTICE);
         let (cols, rows) = self.given();
         self.vt.resize(cols, rows)?;
@@ -270,12 +276,14 @@ impl Pane {
         Ok(true)
     }
 
-    /// Tell core the size, or hold it back while this corgi isn't the one in use.
+    /// Tell core the size, or hold it back while another viewer has the terminal and this corgi
+    /// isn't the one in use.
     fn send_size(&mut self) {
         let (cols, rows) = self.given();
         let Some(tx) = &self.tx else { return };
-        if self.claims {
+        if self.claims || self.ours {
             tx.resize(cols, rows);
+            self.ours = true;
             self.unsent = false;
         } else {
             self.unsent = true;
@@ -294,7 +302,13 @@ impl Pane {
     pub fn sized(&mut self, core: (u16, u16)) {
         if core == self.given() {
             self.taken = None;
+            self.ours = true;
         } else {
+            // One this pane had a moment ago is core catching up with sizes sent since.
+            let late = |((c, r), at): &((u16, u16), Instant)| {
+                at.elapsed() < NOTICE && core.0 == *c && (core.1 == *r || core.1 + 1 == *r)
+            };
+            self.ours = self.ours && self.left.iter().any(late);
             self.taken.get_or_insert_with(Instant::now);
         }
     }

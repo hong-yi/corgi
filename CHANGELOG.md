@@ -16,6 +16,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 - Projects: a lead reports each task as what you asked, what came of it and what to do now, and keeps that in a file so it isn't lost when the conversation gets long. Its workers are named after their tasks in the sidebar. Leads already running keep their old instructions.
 
+### Fixed
+
+- Panes: an agent's screen no longer gets garbled (each line's end wrapped onto the next) when corgi's window changes size while another program has the focus, for example when a window manager makes room for a new window. The agent wasn't told of the new size until you came back to corgi.
+
 ## [0.2.12] - 2026-12-29
 
 ### Fixed

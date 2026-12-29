@@ -533,6 +533,33 @@ fn a_size_taken_briefly_is_drawn_again() {
     }
 }
 
+/// The host window changes size while another program has the focus, as when a window manager
+/// makes room for a new window: the program is told, or it goes on drawing for the old width.
+#[test]
+fn a_resize_while_unfocused_reaches_the_program() {
+    let Some(core) = Core::start("ru") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    std::fs::write(core.dir.join("busy"), BUSY).unwrap();
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    h.typ("\x1b[Iexec sh ./busy\r");
+    h.wait_for("END", 10);
+    let full = only_size(&core);
+    h.typ("\x1b[O");
+    std::thread::sleep(Duration::from_millis(300));
+    // In steps, as an animated resize comes; and back.
+    for less in [10, 20, 30] {
+        h.resize(COLS - less, ROWS);
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    wait_until("narrower", 5, || only_size(&core) == (full.0 - 30, full.1));
+    h.wait_for("END", 5);
+    h.resize(COLS, ROWS);
+    wait_until("back at its size", 8, || only_size(&core) == full);
+    h.wait_for("END", 5);
+}
+
 /// The same while the pane's window isn't on screen: leaving it gives the terminal to the other
 /// viewer, and coming straight back takes it again, before its busy program has looked.
 #[test]

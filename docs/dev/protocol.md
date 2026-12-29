@@ -109,9 +109,11 @@ While live:
 - A layout change sends RESIZE (`Pane::resize`), a focus change FOCUS (`Pane::focus`, only when it changes). A
   RESIZE (even to the same size), a FOCUS in and typed input each give the terminal this viewer's size, from any
   other viewer. So a corgi not in use (its host window unfocused, `App::host_focus`) holds its RESIZEs back
-  (`Pane::set_claims`) and attaches `resumed`, and using corgi (a key, paste, click, `FocusGained`) sends RESIZE for
+  (`Pane::set_claims`) while another viewer has the terminal, and attaches `resumed`, and using corgi (a key, paste, click, `FocusGained`) sends RESIZE for
   every shown pane whose terminal core reports at another size (`App::claim_sizes`). Never on a core event alone, so
-  two clients can't take a size back and forth.
+  two clients can't take a size back and forth. A terminal still at this corgi's size (`Pane::ours`) is no other
+  viewer's, so its RESIZEs go out unfocused too: a window manager makes a window smaller as another one opens, and
+  the program would go on drawing for the old width on a grid that is narrower.
 - A size that was gone for less than `NOTICE` (1.5 s) comes back in two steps on the alternate screen (`Pane::fit`):
   one row short, then, `NOTICE` later (`Pane::settle`), as laid out. A program busy meanwhile would find its size
   unchanged and draw nothing, though the grid lost the columns cut off. It applies to this corgi's own layout changes
