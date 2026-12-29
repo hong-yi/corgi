@@ -119,7 +119,13 @@ impl App {
     }
 
     pub(super) fn draw(&mut self, f: &mut ratatui::Frame) {
-        self.screen = f.area();
+        // The window's size is read here, for every frame, and nowhere else: crossterm loses a
+        // resize that comes in along with input, and the panes would stay at the old size.
+        if self.screen != f.area() {
+            self.screen = f.area();
+            self.fit_width();
+            self.sync();
+        }
         let Areas {
             sidebar,
             bar: bar_box,

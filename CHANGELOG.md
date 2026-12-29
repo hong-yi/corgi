@@ -5,6 +5,10 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Fixed
+
+- Panes: they fill the window again after it changes size while input is coming in, as when the computer wakes or you come back to a window of another size. corgi could miss the new size, and its panes, with the agent's input box, stayed at the old one.
+
 ## [0.2.8] - 2026-12-28
 
 ### Added

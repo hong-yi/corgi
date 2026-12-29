@@ -475,6 +475,30 @@ fn a_brief_resize_is_drawn_again() {
     }
 }
 
+/// The window changes size with input coming in around it, as when the computer wakes (focus,
+/// the mouse moving). crossterm drops the resize when both are there at once, so the panes'
+/// sizes can't depend on being told of it.
+#[test]
+fn a_resize_amid_input_reaches_the_panes() {
+    let Some(core) = Core::start("ri") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    h.typ("\x1b[I");
+    let full = only_size(&core);
+    let moves = "\x1b[<35;10;10M".repeat(20);
+    // Many times: about half of them lose the resize.
+    for i in 0..12 {
+        let less = if i % 2 == 0 { 10 + i } else { 0 };
+        h.typ(&moves);
+        h.resize(COLS - less, ROWS);
+        h.typ(&moves);
+        let want = (full.0 - u64::from(less), full.1);
+        wait_until("the pane fills the window", 5, || only_size(&core) == want);
+    }
+}
+
 /// The same when another viewer had the terminal for that moment: core's own screen of it,
 /// which every later attach is painted from, is whole again.
 #[test]

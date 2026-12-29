@@ -1589,11 +1589,8 @@ impl App {
                 Mode::Popup => self.popup_paste(&text),
                 _ => self.paste_into_pane(text),
             },
-            Event::Resize(w, h) => {
-                self.screen = Rect::new(0, 0, w, h);
-                self.fit_width();
-                self.sync();
-            }
+            // The frame drawn next takes the size the window has by then, and lays it all out (`draw`).
+            Event::Resize(..) => {}
             Event::FocusGained | Event::FocusLost => {
                 self.host_focus = matches!(ev, Event::FocusGained);
                 self.focus_known = true;
