@@ -273,6 +273,8 @@ struct App {
     tasks: HashMap<String, crate::worktree::Steady>,
     /// Terminal → when its agent's state last changed, as seen here (the chooser's age column).
     activity: HashMap<String, Instant>,
+    /// When each terminal last changed size, whoever changed it, on screen or not (`Pane::attached`).
+    resized: HashMap<String, Instant>,
     /// Workspaces whose branch renaming has been offered (once each, while corgi runs).
     offered: std::collections::HashSet<String>,
     /// A git scan is running (since when); another was asked for meanwhile (it runs when this
@@ -399,6 +401,7 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         toplevels: HashMap::new(),
         tasks: HashMap::new(),
         activity: HashMap::new(),
+        resized: HashMap::new(),
         offered: Default::default(),
         scanning: None,
         rescan: false,
@@ -670,7 +673,14 @@ impl App {
                     return Ok(false);
                 };
                 match result {
-                    Ok((tx, rec, asked)) => p.attached(tx, rec, asked)?,
+                    Ok((tx, rec, asked)) => {
+                        // A size the events haven't told of yet is a change made just now.
+                        let known = self.terminals.get(&pane).map(|t| (t.cols, t.rows));
+                        if known.is_some_and(|k| k != (rec.cols, rec.rows)) {
+                            self.resized.insert(pane.clone(), Instant::now());
+                        }
+                        p.attached(tx, rec, asked, self.resized.get(&pane).copied())?;
+                    }
                     Err(e) if e.kind() == Some("unavailable") => p.state = State::Recovering(e.to_string()),
                     Err(e) => {
                         tracing::warn!("attach {pane}: {e}");
@@ -779,7 +789,11 @@ impl App {
                     p.record = Some(t.clone());
                     p.sized((t.cols, t.rows));
                 }
+                let size = (t.cols, t.rows);
                 let before = self.terminals.insert(addr.clone(), t);
+                if before.as_ref().is_some_and(|b| (b.cols, b.rows) != size) {
+                    self.resized.insert(addr.clone(), Instant::now());
+                }
                 if self.host_focus && self.window().is_some_and(|w| w.focus == addr) {
                     self.mark_seen(&addr);
                 }
@@ -821,6 +835,7 @@ impl App {
             Applied::Removed(addr) => {
                 self.terminals.remove(&addr);
                 self.activity.remove(&addr);
+                self.resized.remove(&addr);
                 if self.doc.remove_pane(&addr) {
                     self.dirty = true;
                     self.sync();

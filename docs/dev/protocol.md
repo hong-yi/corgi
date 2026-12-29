@@ -115,7 +115,10 @@ While live:
 - A size that was gone for less than `NOTICE` (1.5 s) comes back in two steps on the alternate screen (`Pane::fit`):
   one row short, then, `NOTICE` later (`Pane::settle`), as laid out. A program busy meanwhile would find its size
   unchanged and draw nothing, though the grid lost the columns cut off. It applies to this corgi's own layout changes
-  (`Pane::resize`) and to sizes another viewer took (`Pane::sized`, `Pane::claim`).
+  (`Pane::resize`) and to sizes another viewer took (`Pane::sized`, `Pane::claim`). A pane exists only while its
+  window is on screen, and leaving the window gives the terminal to any other viewer that was used; so the app keeps
+  when each terminal last changed size (`App::resized`), and a pane attached within `NOTICE` of that does the same
+  once its first paint is in (`Pane::attached`, `Pane::output`).
 - A reattach after a dropped line passes `resumed: true` (`App::sync` sets it when the pane already has a record),
   so it doesn't take the size before you act.
 

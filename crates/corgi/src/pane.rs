@@ -57,6 +57,9 @@ pub struct Pane {
     taken: Option<Instant>,
     /// One row short of `size` until then, so the program draws everything again.
     short_until: Option<Instant>,
+    /// Attached just after the terminal changed size: until then, the program may not have
+    /// noticed, so it's made to draw everything again once its screen is here (`output`).
+    unnoticed: Option<Instant>,
 }
 
 impl Pane {
@@ -79,6 +82,7 @@ impl Pane {
             left: Vec::new(),
             taken: None,
             short_until: None,
+            unnoticed: None,
         })
     }
 
@@ -140,12 +144,21 @@ impl Pane {
         self.tx = None;
     }
 
-    /// The attach reply arrived: start a fresh screen for the first paint.
-    pub fn attached(&mut self, tx: AttachTx, record: Terminal, asked: (u16, u16)) -> anyhow::Result<()> {
+    /// The attach reply arrived: start a fresh screen for the first paint. `changed`: when the
+    /// terminal last changed size, shown here or not. While this window was off the screen,
+    /// another viewer may have had it for a moment, and its size comes back with this attach.
+    pub fn attached(
+        &mut self,
+        tx: AttachTx,
+        record: Terminal,
+        asked: (u16, u16),
+        changed: Option<Instant>,
+    ) -> anyhow::Result<()> {
         self.vt = Vt::new(asked.0, asked.1)?;
         self.short_until = None;
         self.left.clear();
         self.taken = None;
+        self.unnoticed = changed.map(|t| t + NOTICE).filter(|t| Instant::now() < *t);
         self.record = Some(record);
         if self.size != asked {
             // Laid out again while the attach was in flight.
@@ -182,6 +195,18 @@ impl Pane {
         record(&self.addr, self.epoch, bytes);
         self.vt.write(bytes);
         self.flush_replies();
+        // Known to be on the alternate screen only once the first paint is in.
+        if let Some(until) = self.unnoticed
+            && (self.vt.alternate() || Instant::now() >= until)
+        {
+            self.unnoticed = None;
+            if Instant::now() < until
+                && self.short_until.is_none()
+                && let Err(e) = self.fit(true)
+            {
+                tracing::warn!("resize {}: {e}", self.addr);
+            }
+        }
         if let Some(t) = self.vt.take_title() {
             self.title = Some(t);
         }

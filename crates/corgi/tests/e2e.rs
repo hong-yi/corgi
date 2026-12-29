@@ -533,6 +533,46 @@ fn a_size_taken_briefly_is_drawn_again() {
     }
 }
 
+/// The same while the pane's window isn't on screen: leaving it gives the terminal to the other
+/// viewer, and coming straight back takes it again, before its busy program has looked.
+#[test]
+fn a_size_taken_while_away_is_drawn_again() {
+    let Some(core) = Core::start("ba") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    std::fs::write(core.dir.join("busy"), BUSY).unwrap();
+    let mut a = Corgi::spawn(&core);
+    a.wait_for("NORMAL", 10);
+    a.wait_for("$", 10);
+    a.typ("\x1b[Iexec sh ./busy\r");
+    a.wait_for("END", 10);
+    let busy = live(&core)[0].clone();
+    let cols = || core.hc(&["get", &busy])["cols"].as_u64().unwrap_or(0);
+    let full = cols();
+    // The other viewer shows it too, and was used once.
+    let mut b = Corgi::spawn_sized(&core, &core.dir, &[], (70, ROWS));
+    b.wait_for("NORMAL", 10);
+    b.typ("\x1b[O\x1b[I");
+    wait_until("the other has it", 8, || cols() < full);
+    b.typ("\x1b[O");
+    a.typ("\x1b[O\x1b[I");
+    wait_until("the first has it", 8, || cols() == full);
+    a.typ("\x02c");
+    wait_until("a second window", 8, || live(&core).len() == 2);
+    a.wait_for("$", 10);
+    let whole = || core.hc(&["read", &busy, "--json"]).to_string().contains("END");
+    // Several times, so that some fall between two of the program's looks.
+    for _ in 0..4 {
+        a.typ("\x02p");
+        wait_until("taken back", 8, || cols() == full);
+        wait_until("whole again", 5, whole);
+        a.wait_for("END", 5);
+        // Let it get its last row back, and be seen at its size.
+        std::thread::sleep(Duration::from_millis(2700));
+        a.typ("\x02n");
+        wait_until("the other has it", 5, || cols() < full);
+    }
+}
+
 /// `desktop.share`: panes get a place in the herdr desktop app, once each.
 #[test]
 fn panes_are_shared_with_the_desktop_app() {
