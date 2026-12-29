@@ -2744,9 +2744,11 @@ fn a_machine_reached_by_a_command() {
     h.wait_for("New Workspace", 5);
     pause();
     h.typ(&format!("\x15{}\r", repo.display()));
-    let s = h.wait_for("● loop", 15);
+    // The workspace itself, not its machine's heading, which was there before: keys typed any
+    // sooner go to the pane still on screen.
+    let s = h.wait_for("▾ repo", 15);
     assert!(
-        s.iter().any(|l| l.contains("⌂")),
+        s.iter().any(|l| l.contains("● loop")) && s.iter().any(|l| l.contains("⌂")),
         "this machine heads its own group: {s:#?}"
     );
     pause();
