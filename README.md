@@ -62,6 +62,8 @@ The demos are recorded from corgi itself (`just demos`), each on a scratch core 
 
 - `C-b W`, worktrees: open, make and remove the repository's git worktrees, each a workspace of its own
   ([Worktrees](docs/user/worktrees.md)).
+- `C-b m` `P`, projects: talk to one lead agent that starts others, checks their work and reports back; they're
+  listed under it, and open in a popup ([Projects](docs/user/projects.md)).
 - `C-b M`, machines: workspaces on other machines that your core reaches over ssh, beside your local ones
   ([Remote machines](docs/user/remote-machines.md)).
 - Popups and custom commands: bind any command to a key, run a program in a popup over everything, or keep a
@@ -133,6 +135,7 @@ Using corgi:
 - [Mouse](docs/user/mouse.md)
 - [Remote machines](docs/user/remote-machines.md)
 - [Worktrees](docs/user/worktrees.md)
+- [Projects with a lead agent](docs/user/projects.md)
 - [Notifications](docs/user/notifications.md)
 - [Custom commands](docs/user/custom-commands.md)
 - [Usage status](docs/user/usage-status.md)

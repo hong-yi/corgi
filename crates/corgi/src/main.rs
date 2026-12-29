@@ -19,6 +19,7 @@ mod keyhints;
 mod keylist;
 mod keys;
 mod layout;
+mod lead;
 mod logging;
 mod machines;
 mod menu;

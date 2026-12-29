@@ -54,13 +54,14 @@ fn workspace_section(branch: bool) -> Section {
         &[
             ('N', "new workspace…", "dialog new-workspace"),
             ('W', "new worktree workspace…", "dialog new-worktree"),
+            ('P', "new project with a lead agent…", "dialog new-project"),
             ('$', "rename workspace…", "rename-workspace"),
             ('X', "close workspace", "kill-workspace"),
         ],
     );
     if branch {
         s.entries.insert(
-            3,
+            4,
             Entry {
                 key: 'B',
                 label: "rename branch to match its task…".into(),

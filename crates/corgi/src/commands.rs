@@ -189,6 +189,8 @@ pub enum DialogKind {
     NewWorkspace,
     /// New Workspace with its worktree switch on, from the current workspace's folder.
     NewWorktree,
+    /// New Workspace with a lead agent as its program.
+    NewProject,
     NewWindow,
     /// Add Machine.
     NewMachine,
@@ -614,10 +616,11 @@ pub fn parse(line: &str) -> Result<Action, String> {
                 Some("new-workspace" | "new-session" | "workspace") => Action::Dialog(DialogKind::NewWorkspace),
                 Some("new-window" | "window") => Action::Dialog(DialogKind::NewWindow),
                 Some("new-worktree" | "worktree") => Action::Dialog(DialogKind::NewWorktree),
+                Some("new-project" | "project") => Action::Dialog(DialogKind::NewProject),
                 Some("new-machine" | "machine") => Action::Dialog(DialogKind::NewMachine),
                 Some(other) => {
                     return Err(format!(
-                        "dialog: no {other:?} dialog (new-workspace, new-worktree, new-window, new-machine)"
+                        "dialog: no {other:?} dialog (new-workspace, new-worktree, new-project, new-window, new-machine)"
                     ));
                 }
                 None => return Err("dialog: which one? new-workspace or new-window".into()),
@@ -758,11 +761,15 @@ mod tests {
         assert!(
             parse("dialog settings")
                 .unwrap_err()
-                .contains("new-workspace, new-worktree, new-window, new-machine")
+                .contains("new-workspace, new-worktree, new-project, new-window, new-machine")
         );
         assert_eq!(
             parse("dialog new-machine").unwrap(),
             Action::Dialog(DialogKind::NewMachine)
+        );
+        assert_eq!(
+            parse("dialog new-project").unwrap(),
+            Action::Dialog(DialogKind::NewProject)
         );
         assert_eq!(parse("machine add").unwrap(), Action::Dialog(DialogKind::NewMachine));
         assert_eq!(

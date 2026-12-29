@@ -7,6 +7,7 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ### Added
 
+- Projects: New Workspace can start Claude Code or Codex as a lead, told to split your requests among other agents, check their work and report back, so you talk to one agent (`C-b m` `P`, or `dialog new-project`). See [projects](docs/user/projects.md).
 - Agents: an agent that another one started without a pane (`hc run --bg claude "…"` from its pane) is listed in the sidebar and the chooser under the pane that started it. When it's blocked, it's in "Needs you", shows a toast, and `C-b a` goes to it. Going to one opens it in a popup, to watch or answer; `C-b x` hides the popup and leaves it running. Closing a pane says which agents end with it. See [agent status](docs/user/agent-status.md#agents-started-by-an-agent).
 
 ## [0.2.10] - 2026-12-29

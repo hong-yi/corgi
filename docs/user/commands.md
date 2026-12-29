@@ -342,6 +342,7 @@ Sends the prefix key to the focused pane.
 |---|---|
 | `new-workspace` (`new-session`, `workspace`) | New Workspace. |
 | `new-worktree` (`worktree`) | New Workspace with the worktree switch on, from the current workspace's folder. |
+| `new-project` (`project`) | New Workspace with a [lead agent](projects.md) as its program. |
 | `new-window` (`window`) | New Window. |
 | `new-machine` (`machine`) | Add Machine. |
 

@@ -2467,6 +2467,56 @@ fn a_worker_is_listed_peeked_at_and_ends_with_its_lead() {
     }
 }
 
+/// A project: a workspace whose agent is told to lead others. Quitting it leaves a shell, so
+/// what it started goes on.
+#[test]
+fn a_new_project_starts_a_lead_agent() {
+    let Some(core) = Core::start("ld") else { return };
+    // Stand-ins for the real agents: one that says it's an agent and what it was told, and a
+    // second on the PATH so that what's offered doesn't depend on the machine.
+    let bin = core.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["claude", "codex"] {
+        let f = bin.join(name);
+        std::fs::write(
+            &f,
+            format!(
+                "#!/bin/sh\nprintf '\\033]7501;state=working:app=fake-{name}\\033\\\\'\n\
+                 echo \"told $(printf '%s' \"$2\" | head -c 23)\"\nread x\n\
+                 printf '\\033]7501;state=clear\\033\\\\'\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    core.config("[sidebar]\nagents_show = \"all\"\n[panes]\ntitle = \"off\"\n");
+    let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
+    h.wait_for("Workspaces", 10);
+    h.wait_for("$", 10);
+    let first = live(&core);
+    h.typ("\x02:");
+    std::thread::sleep(Duration::from_millis(250));
+    h.typ("dialog new-project\r");
+    h.wait_for("claude, leading other agents", 10);
+    std::thread::sleep(Duration::from_millis(250));
+    h.typ("\r");
+    h.wait_for("told You are the lead agent", 10);
+    // It's in front in its terminal, not the shell that started it: listed as an agent.
+    h.wait_for("fake-claude", 10);
+    let lead = live(&core).into_iter().find(|a| !first.contains(a)).unwrap();
+    core.hc(&["run", "--bg", "--no-notify", "--parent", &lead, "sleep", "600"]);
+    assert_eq!(live(&core).len(), 3);
+    // It quits: a shell in its place, and what it started still running.
+    h.typ("\r");
+    h.wait_for("$", 10);
+    h.typ("echo back-$((40+2))\r");
+    h.wait_for("back-42", 10);
+    assert_eq!(live(&core).len(), 3);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
 #[test]
 fn a_toggled_popup_hides_and_comes_back() {
     let Some(core) = Core::start("tg") else { return };

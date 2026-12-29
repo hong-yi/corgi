@@ -85,6 +85,7 @@ Each user page is one of four kinds:
   - The `ssh host hc connect` alternative.
   - What you see while disconnected.
 - `worktrees.md`: create, open and remove git worktree workspaces; how they group.
+- `projects.md`: a lead agent and its workers; what it's told; when it ends.
 - `notifications.md`: toasts, sounds, delivery modes, and suppressing them for the visible pane.
 - `custom-commands.md`: shell, pane and popup commands, and binding them to keys.
 - `plugins.md` (M10): what a plugin is (a folder, a manifest, programs), installing and trusting one, writing one (actions, events, usage segments, panes), the environment and context JSON, remote control (`corgi cmd`, `corgi list --json`), and running herdr plugins.

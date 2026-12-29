@@ -174,7 +174,7 @@ corgi's own commands, with no tmux counterpart:
 | `rename-pane [name]` | Name the focused pane |
 | `next-agent [-b] [-d] [-a] [-p]`, `previous-agent`, `select-agent N` | Jump between agents |
 | `toggle-sidebar` | Show or hide the sidebar |
-| `dialog new-workspace` / `new-window` / `new-worktree` / `new-machine` | Open a dialog |
+| `dialog new-workspace` / `new-window` / `new-worktree` / `new-project` / `new-machine` | Open a dialog |
 | `choose-worktree` (`worktrees`), `choose-machine` (`machines`) | The worktree and machine dialogs |
 | `machine <verb> [name]` | See [remote-machines.md](remote-machines.md) |
 | `display-usage` (`usage`) | Usage details |

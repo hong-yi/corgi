@@ -33,6 +33,7 @@ Each action is a [command](commands.md); keys, menus and `[[keys.bind]]` all run
 | New workspace (no dialog) | `new-workspace [-c dir]` | | | | |
 | New Workspace dialog | `dialog new-workspace` | `N` | `N` | Workspace `N` | Chooser "+ New workspace" |
 | New worktree workspace | `dialog new-worktree` | | | Workspace `W` | |
+| New project with a lead agent | `dialog new-project` | | | Workspace `P` | |
 | Rename workspace | `rename-workspace [name]` | `$` | `W` | Workspace `$` | |
 | Close workspace | `kill-workspace` | | `D` | Workspace `X` | |
 | Next / previous workspace | `switch-client -n` / `-p`, `next-workspace`, `previous-workspace` | `)`, `(` | | | Click a workspace in the sidebar (goes straight to it) |
@@ -101,6 +102,7 @@ A program that asks for mouse reports (vim with `mouse=a`, htop) gets the mouse 
 | Window | `&` | close window | `kill-window` |
 | Workspace | `N` | new workspace… | `dialog new-workspace` |
 | Workspace | `W` | new worktree workspace… | `dialog new-worktree` |
+| Workspace | `P` | new project with a lead agent… | `dialog new-project` |
 | Workspace | `$` | rename workspace… | `rename-workspace` |
 | Workspace | `X` | close workspace | `kill-workspace` |
 | Machine | `N` | new workspace on it… | `machine new-workspace <name>` |

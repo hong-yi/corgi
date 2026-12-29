@@ -120,7 +120,8 @@ fn on_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
-/// The first-program select: the shell, templates, then agents found here.
+/// The first-program select: the shell, templates, then agents found here, and those of them
+/// that can lead others.
 fn programs(templates: &[(String, String)]) -> Vec<(String, String)> {
     let mut out = vec![(String::new(), "shell".to_string())];
     for (name, desc) in templates {
@@ -136,6 +137,12 @@ fn programs(templates: &[(String, String)]) -> Vec<(String, String)> {
             .iter()
             .filter(|a| on_path(a))
             .map(|a| (format!("c:{a}"), a.to_string())),
+    );
+    out.extend(
+        crate::lead::AGENTS
+            .iter()
+            .filter(|a| on_path(a))
+            .map(|a| (format!("l:{a}"), format!("{a}, leading other agents"))),
     );
     out
 }
@@ -153,9 +160,12 @@ fn machines(list: &[(String, String)]) -> Vec<(String, String)> {
     out
 }
 
-/// What the program select's value starts: nothing (the shell), a template, or a command line.
-fn run_of(value: &str) -> Option<Run> {
-    if let Some(t) = value.strip_prefix("t:") {
+/// What the program select's value starts: nothing (the shell), a template, a command line,
+/// or a lead agent (told to put its workers' worktrees under `worktrees`).
+fn run_of(value: &str, worktrees: &str) -> Option<Run> {
+    if let Some(a) = value.strip_prefix("l:") {
+        Some(Run::Line(crate::lead::line(a, worktrees)))
+    } else if let Some(t) = value.strip_prefix("t:") {
         Some(Run::Template(t.to_string()))
     } else {
         value.strip_prefix("c:").map(|c| Run::Line(c.to_string()))
@@ -200,6 +210,25 @@ impl App {
             }
             return;
         }
+        if kind == DialogKind::NewProject {
+            // New Workspace, with the first agent here that can lead already chosen.
+            self.open_dialog(DialogKind::NewWorkspace);
+            if let Mode::Dialog(d) = &mut self.mode {
+                let lead = match d.form.get_mut("program").map(|f| &mut f.kind) {
+                    Some(crate::form::Kind::Select { options, at }) => {
+                        options.iter().position(|(v, _)| v.starts_with("l:")).map(|i| *at = i)
+                    }
+                    _ => None,
+                };
+                if lead.is_none() {
+                    d.form.error = Some(format!(
+                        "a lead needs one of these here: {}",
+                        crate::lead::AGENTS.join(", ")
+                    ));
+                }
+            }
+            return;
+        }
         let here = self
             .focused_cwd()
             .or_else(|| std::env::current_dir().ok().map(|p| p.display().to_string()))
@@ -225,7 +254,7 @@ impl App {
                     Field::path("path", "Path", "", true),
                 ],
             ),
-            DialogKind::NewWorktree => return,
+            DialogKind::NewWorktree | DialogKind::NewProject => return,
             DialogKind::NewMachine => App::add_machine_form(),
             DialogKind::NewWindow => {
                 let current = self.active().map(|(ws, _)| ws);
@@ -440,7 +469,7 @@ impl App {
     fn submit(&mut self, d: &mut Dialog) -> Result<bool, String> {
         let f = &d.form;
         let name = Some(f.value("name").trim().to_string()).filter(|n| !n.is_empty());
-        let run = run_of(&f.value("program"));
+        let run = run_of(&f.value("program"), &self.config.worktrees.directory);
         match &d.does {
             Does::RenameWorkspace { ws } => {
                 if let Some(s) = self.doc.workspace_mut(ws) {
@@ -503,7 +532,7 @@ impl App {
                     run,
                 );
             }
-            Does::Create(DialogKind::NewWorktree) => {}
+            Does::Create(DialogKind::NewWorktree | DialogKind::NewProject) => {}
             Does::Create(DialogKind::NewMachine) => {
                 let (params, _) = App::add_machine_args(f)?;
                 let what = f.value("name");
@@ -865,9 +894,10 @@ mod tests {
         let p = programs(&[("review".into(), "review a PR".into())]);
         assert_eq!(p[0], ("".into(), "shell".into()));
         assert_eq!(p[1], ("t:review".into(), "template: review (review a PR)".into()));
-        assert_eq!(run_of(&p[1].0), Some(Run::Template("review".into())));
-        assert_eq!(run_of("c:claude"), Some(Run::Line("claude".into())));
-        assert_eq!(run_of(""), None);
+        assert_eq!(run_of(&p[1].0, ""), Some(Run::Template("review".into())));
+        assert_eq!(run_of("c:claude", ""), Some(Run::Line("claude".into())));
+        assert!(matches!(run_of("l:claude", "~/t"), Some(Run::Line(l)) if l.contains("~/t/<repository>")));
+        assert_eq!(run_of("", ""), None);
         let m = machines(&[
             ("rohan".into(), "connected".into()),
             ("box".into(), "unreachable".into()),

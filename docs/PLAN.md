@@ -397,7 +397,9 @@ layouts.
 - [x] Workers (`workers.rs`, `app/workers.rs`): agents with no pane, started from one (core's `parent`), are listed under it in the tree, the chooser and the agents list; a blocked one is in "Needs you", toasts, and is reached with `C-b a`; closing a pane lists the agents that end with it.
 - [x] Peek: a worker opens in a popup; `C-b x` hides it and leaves it running.
   - [ ] An option to keep it as a window.
-- [ ] Project mode: a "Lead agent" choice in the new workspace dialog that starts an agent with a brief to split work among workers. Workers should be started with `--no-notify` and waited for with `hc wait` in the background: `hc send` types into the lead's input box, and joined a half-typed message there and submitted it (Claude Code 2.1.358, hc 0.1.19, 2026-12-28).
+- [x] Project mode (`lead.rs`): `dialog new-project`, or a lead in the Program select, starts Claude Code or Codex with a brief to split work among workers. Workers are started with `--no-notify` and waited for with `hc wait` in the background: `hc send` types into the lead's input box, and joined a half-typed message there and submitted it (Claude Code 2.1.358, hc 0.1.19, 2026-12-28). Quitting the lead leaves a shell, so its workers go on.
+  - [ ] Your own brief, and the number of workers, from the config.
+  - [ ] Help merging workers' branches and removing their worktrees.
 
 ### M9: Hardening and release
 

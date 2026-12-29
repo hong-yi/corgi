@@ -44,7 +44,7 @@ as the name. See [navigation](navigation.md).
 | Folder | Where the workspace starts. Defaults to the focused pane's folder (home shown as `~`). Tab completes folder names on this machine; type a `.` to see hidden folders. A folder on this machine must exist. |
 | Name | Optional. Empty: the workspace is named after its folder (see below). |
 | Machine | "this machine", or another machine core knows, with its state when it isn't connected. Choosing another machine resets Folder to `~` there. See [remote machines](remote-machines.md). |
-| Program | What the first pane runs: a shell, a core template (`template: name`), or an agent found on your `PATH` (`claude`, `codex`, `gemini`, `opencode`, `aider`, `amp`, `goose`, `cursor-agent`). |
+| Program | What the first pane runs: a shell, a core template (`template: name`), or an agent found on your `PATH` (`claude`, `codex`, `gemini`, `opencode`, `aider`, `amp`, `goose`, `cursor-agent`), or one of those leading others (`claude`, `codex`; see [projects](projects.md)). |
 | Worktree | Off by default. On: the workspace opens in a new git worktree, and the Branch and Path fields appear. See [worktrees](worktrees.md). |
 
 Machines and templates come from core; the lists fill in a moment after the dialog opens.
