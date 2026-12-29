@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-29
+
 ### Fixed
 
 - Panes: an agent's screen no longer stays garbled (text wrapped at a narrower width than the pane's) after you leave its window and come straight back while another corgi or the desktop app, on this machine or another, has the pane open at another size. Leaving the window gave the agent that other size for a moment, and a busy agent never noticed, so it didn't draw its screen again.
