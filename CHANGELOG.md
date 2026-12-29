@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-30
+
 ### Added
 
 - Pane titles: a lead agent's title starts with a `LEADER` badge. See [pane tabs](docs/user/pane-tabs.md#a-lead-agent).
