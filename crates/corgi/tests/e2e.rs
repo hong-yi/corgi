@@ -1912,6 +1912,8 @@ fn new_workspace_in_a_git_worktree() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(trees.join("repo/feat-x/.git").exists(), "the worktree");
+    // Its own prompt: until it's on screen, the `$` there is the last pane's.
+    h.wait_for("▾ feat-x", 10);
     h.wait_for("$", 10);
     h.typ("git branch --show-current; pwd\r");
     h.wait_for("trees/repo/feat-x", 10);
