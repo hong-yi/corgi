@@ -9,6 +9,12 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 - Pane titles: a lead agent's title starts with a `LEADER` badge. See [pane tabs](docs/user/pane-tabs.md#a-lead-agent).
 - Sidebar: a lead agent has a filled `L` badge, and the agents it started are marked `↳`, in a colour of their own (`lead` in `[theme.custom]`), so they're told apart from terminals and agents on their own, in the chooser too. An agent counts as a lead when it was started as one or has started others. If you've set your own `window_row`, `pane_row` or `agent_row`, add `{role}` to see it. See [sidebar tokens](docs/user/sidebar-tokens.md).
+- Projects: give a lead agent several pull requests, in one repository or more, and it has each reviewed and tells you which to approve, which need changes and which need your own look. It posts and approves nothing until you say so. See [projects](docs/user/projects.md).
+- Projects: a lead chooses the effort for each worker by how hard its task is, and may use a lighter model for simple ones. Tell it which model or effort to use, for one task or from now on, and it uses that. See [projects](docs/user/projects.md#the-workers-model-and-effort).
+
+### Changed
+
+- Projects: a lead reports each task as what you asked, what came of it and what to do now, and keeps that in a file so it isn't lost when the conversation gets long. Its workers are named after their tasks in the sidebar. Leads already running keep their old instructions.
 
 ## [0.2.12] - 2026-12-29
 

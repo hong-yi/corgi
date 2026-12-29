@@ -24,6 +24,7 @@ An empty `XDG_*` variable counts as unset. macOS uses the same paths as Linux (n
 | `<address>-<attach>.bin` | The `CORGI_RECORD` folder | With `CORGI_RECORD` set: every byte each pane received. |
 | `corgi-scrollback-<pid>-<pane>.txt` | The system temp folder | `C-b e`'s scrollback copy; removed when its popup closes. |
 | `<worktrees.directory>/<repository>/<branch>` | On the workspace's machine (default `~/.corgi/worktrees`) | Git worktrees made from the New Workspace dialog. |
+| `<worktrees.directory>/tasks-<folder>.md` | On the lead's machine | What you asked a [lead agent](projects.md) in that folder and what came of it. Written by the agent, not by corgi. |
 
 corgi reads these files of other programs:
 
