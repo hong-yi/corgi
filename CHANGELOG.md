@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-29
+
 ### Added
 
 - Projects: New Workspace can start Claude Code or Codex as a lead, told to split your requests among other agents, check their work and report back, so you talk to one agent (`C-b m` `P`, or `dialog new-project`). See [projects](docs/user/projects.md).
