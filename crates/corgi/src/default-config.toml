@@ -122,19 +122,21 @@ padding = 1
 width = 26
 # The tree: repositories › workspaces › windows › panes. Click ▾/▸ (or use C-b w) to fold.
 # Row templates. Tokens: {state} {workspace} {home} {branch} {machine} {window} {pane}
-# {agent} {summary} {title} {label:KEY} {panes} {pane_count}. A window row's {window} is
+# {agent} {summary} {title} {label:KEY} {panes} {pane_count} {role}. A window row's {window} is
 # "index:name" (just "index" for an unnamed split window: its panes have rows of
 # their own); its {panes} is a split window's shape and pane count (◫ side by
 # side, ⊟ stacked, ⊞ both: "◫3", with " Z" while zoomed), nothing for one pane.
 # A pane row's {agent} is the agent's name, or the program running; its
 # {summary} is what the pane's tab says: the name you gave it, what its agent
 # says it's doing (Claude Code's session title), else the program running.
+# {role} is an "L" badge for an agent that hands work to others, "↳" for an agent it
+# started (a worker), and nothing for any other pane.
 workspace_row = "{state} {workspace} {home} {branch}"
-window_row = "{state} {window} {panes}"
-pane_row = "{state} {summary}"
+window_row = "{state} {role} {window} {panes}"
+pane_row = "{state} {role} {summary}"
 # An agent's row: what it's doing ({summary}, as on its pane's row), then its
 # workspace, muted. {agent} {window} {pane} {title} {label:KEY} work here too.
-agent_row = "{state} {summary} {workspace}"
+agent_row = "{state} {role} {summary} {workspace}"
 # "grouped" (workspace order) or "priority" (blocked, done, working, idle).
 agent_sort = "grouped"
 # Where the agents go: "split" (the sidebar in two: the tree on top, the agents
@@ -243,7 +245,7 @@ light = "catppuccin-latte"
 dark = "catppuccin-mocha"
 
 # Override single colours ("#rrggbb", or an ANSI name like "red" or "reset"):
-# fg, muted, surface, accent, accent_fg, badge, badge_fg, prefix, border,
+# fg, muted, surface, accent, accent_fg, badge, badge_fg, lead, prefix, border,
 # border_active, working, blocked, done, idle, unknown, mode_normal,
 # mode_prefix, mode_sidebar, mode_dialog.
 [theme.custom]

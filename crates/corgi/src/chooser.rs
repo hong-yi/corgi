@@ -4,7 +4,7 @@
 //! the rows come from `tree::rows` each time, so folding here folds the sidebar too.
 
 use crate::config::{Indicators, Sidebar};
-use crate::sidebar::tree_line;
+use crate::sidebar::{on_highlight, tree_line};
 use crate::theme::Theme;
 use crate::tree::{Fold, Row, Target};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -77,7 +77,10 @@ fn columns(
         workspace_row: cfg.workspace_row.replace("{branch}", ""),
         ..cfg.clone()
     };
-    let (spans, _) = tree_line(row, guide, &name_cfg, t, ind);
+    let (mut spans, _) = tree_line(row, guide, &name_cfg, t, ind);
+    if style.bg == Some(t.accent) {
+        on_highlight(&mut spans, t);
+    }
     match &row.target {
         Some(Target::Workspace(ws)) => {
             let right = BRANCH_W + WT_W + AGENT_W + AGO_W + 3;
@@ -97,7 +100,6 @@ fn columns(
             col((extra.ago)(ws).unwrap_or_default(), AGO_W, muted);
         }
         Some(Target::Repo(_)) => {
-            let mut spans = spans;
             let folder = match row.folder.strip_prefix(extra.home) {
                 Some(rest) if !extra.home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
                     format!("~{rest}")
@@ -327,7 +329,10 @@ impl Chooser {
             if at.width >= COLUMNS_FROM {
                 columns(row, &guide[k], cfg, t, ind, extra, at, buf, style);
             } else {
-                let (spans, _) = tree_line(row, &guide[k], cfg, t, ind);
+                let (mut spans, _) = tree_line(row, &guide[k], cfg, t, ind);
+                if style.bg == Some(t.accent) {
+                    on_highlight(&mut spans, t);
+                }
                 Line::from(spans).style(style).render(at, buf);
             }
         }

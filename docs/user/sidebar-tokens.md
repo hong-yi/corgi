@@ -9,9 +9,9 @@ Set in `[sidebar]` (see [configuration](configuration.md#sidebar)). The tree cho
 | Key | Row | Default |
 |---|---|---|
 | `workspace_row` | A workspace in the tree. | `"{state} {workspace} {home} {branch}"` |
-| `window_row` | A window in the tree. | `"{state} {window} {panes}"` |
-| `pane_row` | A pane in the tree (windows with more than one pane, unfolded). | `"{state} {summary}"` |
-| `agent_row` | A row in the agents list. | `"{state} {summary} {workspace}"` |
+| `window_row` | A window in the tree. | `"{state} {role} {window} {panes}"` |
+| `pane_row` | A pane in the tree (windows with more than one pane, unfolded). | `"{state} {role} {summary}"` |
+| `agent_row` | A row in the agents list. | `"{state} {role} {summary} {workspace}"` |
 
 Machine rows (once you have other machines) have no template: they show the line's state, the machine's name and what's wrong with it. Repository headings have none either: they show the repository's (or folder's) name, and how many of its agents wait for you (`● 2`); folded, the state rolled up from under it.
 
@@ -30,6 +30,7 @@ Machine rows (once you have other machines) have no template: they show the line
 | `{pane}` | The pane's terminal address (`t7`, `vps/t7`). | | | yes | yes |
 | `{agent}` | The agent's name (what it reports, else the program); for a pane without an agent, the pane's name. | | | yes | yes |
 | `{summary}` | What the pane's tab says: the name you gave the pane, else what its agent says it's doing (Claude Code's session title), else its name; for a pane without an agent, the pane's name. | | | yes | yes |
+| `{role}` | A filled `L` badge for an agent that leads others: started as a [lead](projects.md), or with workers of its own. `↳` for a [worker](agent-status.md#agents-started-by-an-agent). Nothing for any other pane, or for a split window (its panes' rows say it). The badge, the `↳` and the lead's name are in the theme's `lead` colour. | | yes | yes | yes |
 | `{title}` | The title the terminal set, as core reports it. | | | yes | yes |
 | `{label:KEY}` | The value of label `KEY` on the pane's terminal (see [labels](labels.md)). | | | yes | yes |
 

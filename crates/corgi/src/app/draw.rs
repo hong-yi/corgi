@@ -566,6 +566,12 @@ impl App {
             HashMap::new()
         };
         let boxed = self.tiling().boxes;
+        let workers = self.workers();
+        let leads = |id: &str| {
+            self.terminals
+                .get(id)
+                .is_some_and(|t| crate::lead::leads(t, &workers, id))
+        };
         for (id, r) in rects {
             if crumbs {
                 // Its own box: the crumbs on the frame's first row, a line under them.
@@ -582,14 +588,11 @@ impl App {
                         t.and_then(|t| crate::pane_title::circle(status::activity(t), spin_frame(), &self.theme));
                     // In line with the terminal's text.
                     let ix = inset.min(r.width / 4);
-                    crate::pane_title::render_crumbs(
-                        buf,
-                        (r.x + ix, top, r.width.saturating_sub(2 * ix)),
-                        &c,
-                        id == focus,
-                        circle,
-                        &self.theme,
-                    );
+                    let mut at = (r.x + ix, top, r.width.saturating_sub(2 * ix));
+                    if leads(id) {
+                        at = crate::pane_title::render_lead(buf, at, &self.theme);
+                    }
+                    crate::pane_title::render_crumbs(buf, at, &c, id == focus, circle, &self.theme);
                 }
                 if rows >= 2 {
                     let color = if id == focus {
@@ -613,14 +616,11 @@ impl App {
 
             if self.config.panes.title_shape == crate::config::TitleShape::Line {
                 let circle = t.and_then(|t| crate::pane_title::circle(status::activity(t), spin_frame(), &self.theme));
-                crate::pane_title::render_line(
-                    buf,
-                    (r.x + 1, r.y - 1, r.width.saturating_sub(1)),
-                    &text,
-                    id == focus,
-                    circle,
-                    &self.theme,
-                );
+                let mut at = (r.x + 1, r.y - 1, r.width.saturating_sub(1));
+                if leads(id) {
+                    at = crate::pane_title::render_lead(buf, at, &self.theme);
+                }
+                crate::pane_title::render_line(buf, at, &text, id == focus, circle, &self.theme);
                 continue;
             }
             let glyph = t.and_then(status::agent).map(|a| {
@@ -629,13 +629,21 @@ impl App {
                     status::color(a, &self.theme),
                 )
             });
+            let (mut x, y, mut width) = (r.x + 1, r.y - 1, r.width.saturating_sub(2));
+            if leads(id) {
+                let left = crate::pane_title::render_lead(buf, (x, y, width), &self.theme);
+                if left.0 > x {
+                    // Clear of the pill's cap.
+                    (x, width) = (left.0 + 1, left.2.saturating_sub(1));
+                }
+            }
             crate::pane_title::Tab {
                 text: &text,
                 glyph,
                 focused: id == focus,
                 shape: self.config.panes.title_shape,
             }
-            .render(buf, r.x + 1, r.y - 1, r.width.saturating_sub(2), &self.theme);
+            .render(buf, x, y, width, &self.theme);
         }
     }
 

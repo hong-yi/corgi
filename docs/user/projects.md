@@ -29,7 +29,7 @@ These are instructions to an agent, not limits corgi enforces. The workers' perm
 
 ## While it works
 
-- Workers are listed under the lead in the sidebar and in `C-b w`. Go to one to see it in a popup; `C-b x` hides it. See [agent status](agent-status.md#agents-started-by-an-agent).
+- In the sidebar and in `C-b w`, the lead's row has an `L` badge and its workers are listed under it, each marked `↳`. Panes and agents without either mark are on their own. Go to a worker to see it in a popup; `C-b x` hides it. See [agent status](agent-status.md#agents-started-by-an-agent).
 - A worker that's blocked (a permission, a question) is in "Needs you". `C-b a` goes to it, and you answer it there.
 - With Claude Code you can go on talking to the lead: it waits for its workers in the background. Codex stays busy while it waits.
 

@@ -67,6 +67,7 @@ A value is `#rrggbb`, `#rgb`, or a colour name: `black`, `red`, `green`, `yellow
 | `accent_fg` | Text on the accent colour |
 | `badge` | The `codex` usage segment |
 | `badge_fg` | Text on the badge colour |
+| `lead` | A lead agent (its `L` badge and name in the sidebar, the `LEADER` badge in its pane's title), and its workers' `↳` |
 | `prefix` | Key names in the key hints; dialog borders and titles |
 | `border` | Borders; the `clock`, `host` and `system` usage segments |
 | `border_active` | The focused pane's edges; the `command` usage segment |

@@ -2532,7 +2532,7 @@ fn a_new_project_starts_a_lead_agent() {
         std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    core.config("[sidebar]\nagents_show = \"all\"\n[panes]\ntitle = \"off\"\n");
+    core.config("[sidebar]\nagents_show = \"all\"\n");
     let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
     h.wait_for("Workspaces", 10);
     h.wait_for("$", 10);
@@ -2545,7 +2545,11 @@ fn a_new_project_starts_a_lead_agent() {
     h.typ("\r");
     h.wait_for("told You are the lead agent", 10);
     // It's in front in its terminal, not the shell that started it: listed as an agent.
-    h.wait_for("fake-claude", 10);
+    h.wait_for(" L  fake-claude", 10);
+    h.wait_for(" L  0:", 10);
+    let s = h.wait_for(" › fake-claude", 10);
+    let title = s.iter().find(|l| l.contains(" › fake-claude")).unwrap();
+    assert!(title.contains(" LEADER  "), "its pane's title: {title}");
     let lead = live(&core).into_iter().find(|a| !first.contains(a)).unwrap();
     core.hc(&["run", "--bg", "--no-notify", "--parent", &lead, "sleep", "600"]);
     assert_eq!(live(&core).len(), 3);

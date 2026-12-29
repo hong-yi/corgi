@@ -649,7 +649,7 @@ pub enum AgentSort {
 }
 
 /// Row templates take tokens: `{state}`, `{workspace}`, `{branch}`, `{machine}`, `{window}`,
-/// `{pane}`, `{agent}`, `{summary}`, `{title}`, and `{label:KEY}` (a core label on the terminal).
+/// `{pane}`, `{agent}`, `{summary}`, `{title}`, `{role}`, and `{label:KEY}` (a core label on the terminal).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Sidebar {
@@ -712,9 +712,9 @@ impl Default for Sidebar {
             padding: 1,
             width: 26,
             workspace_row: "{state} {workspace} {home} {branch}".into(),
-            window_row: "{state} {window} {panes}".into(),
-            pane_row: "{state} {summary}".into(),
-            agent_row: "{state} {summary} {workspace}".into(),
+            window_row: "{state} {role} {window} {panes}".into(),
+            pane_row: "{state} {role} {summary}".into(),
+            agent_row: "{state} {role} {summary} {workspace}".into(),
             agent_sort: AgentSort::Grouped,
             agents: AgentsPlace::Split,
             agents_height: 50,

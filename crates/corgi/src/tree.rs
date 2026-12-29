@@ -95,6 +95,15 @@ impl Fold {
     }
 }
 
+/// An agent's part in a project (`{role}`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Hands work to others: started as a lead, or has workers.
+    Lead,
+    /// Started by another agent, without a pane.
+    Worker,
+}
+
 /// One line of the tree. The string fields feed the row templates' tokens.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
@@ -106,6 +115,8 @@ pub struct Row {
     /// Where you are: the active workspace, its active window, that window's focused pane.
     pub current: bool,
     pub state: Option<Agent>,
+    /// On an agent's row, and its window's when that's the only pane.
+    pub role: Option<Role>,
     pub workspace: String,
     pub branch: Option<String>,
     pub machine: Option<String>,
@@ -317,6 +328,7 @@ fn pane_row(
             pane: p.clone(),
         }),
         state: t.and_then(status::agent),
+        role: t.filter(|t| crate::lead::leads(t, i.workers, p)).map(|_| Role::Lead),
         workspace: label.to_string(),
         machine: s.machine.clone(),
         window: window.to_string(),
@@ -353,6 +365,7 @@ fn worker_rows(
             addr: addr.clone(),
         }),
         state: i.terminals.get(addr).and_then(crate::workers::state),
+        role: Some(Role::Worker),
         ..pane_row(i, s, w, label, window, addr)
     };
     i.workers.get(p).into_iter().flatten().map(row).collect()
@@ -546,6 +559,7 @@ fn workspace_rows(i: &Inputs, m: &Member, fold: &Fold, filter: &str, shift: u8, 
                 depth: 1 + shift,
                 current: win_current,
                 state,
+                role: panes[0].role.filter(|_| count == 1),
                 workspace: label.clone(),
                 machine: s.machine.clone(),
                 window,
@@ -946,10 +960,72 @@ mod tests {
         assert_eq!(r[6].state, Some(Agent::Blocked), "its worker waits for you");
         assert_eq!(r[6].panes, 1);
         assert_eq!(r[8].state, Some(Agent::Idle), "finished: its lead's to look at");
+        assert!(
+            r[3].role.is_none() && r[6].role.is_none(),
+            "shells that started agents don't lead"
+        );
+        assert!([4, 7, 8].iter().all(|k| r[*k].role == Some(Role::Worker)));
         let names: Vec<String> = agents(&i).into_iter().map(|r| r.agent).collect();
         assert_eq!(names, ["w-t5", "claude-code", "w-t6", "w-t7"]);
         let found = rows(&i, &Fold::default(), "w-t6");
         assert_eq!(found.last().unwrap().agent, "w-t6", "the filter finds it folded away");
+    }
+
+    #[test]
+    fn an_agent_with_workers_leads() {
+        let (d, mut t, b) = (doc(), terms(), HashMap::new());
+        let agent = |state: &str| {
+            Some(Status {
+                state: state.into(),
+                ..Default::default()
+            })
+        };
+        for (addr, parent) in [("t5", "t2"), ("t6", "t3")] {
+            t.insert(
+                addr.into(),
+                Terminal {
+                    address: addr.into(),
+                    state: "live".into(),
+                    parent: Some(parent.into()),
+                    status: agent("working"),
+                    ..Default::default()
+                },
+            );
+        }
+        for addr in ["t3", "t4"] {
+            t.get_mut(addr).unwrap().status = agent("working");
+        }
+        let i = Inputs {
+            doc: &d,
+            terminals: &t,
+            workers: &crate::workers::of(&d, &t),
+            name: &|p| format!("sh-{p}"),
+            branches: &b,
+            current: ("s1", "w1", "t2"),
+            repos: &HashMap::new(),
+            label: &|s| Label::plain(s.label()),
+            folder: &|s| s.folder.clone(),
+            machines: &[],
+            host: "mac",
+            base: 0,
+        };
+        let mut f = Fold::default();
+        f.toggle(&Target::Window {
+            ws: "s1".into(),
+            win: "w1".into(),
+        });
+        let r = rows(&i, &f, "");
+        let role =
+            |want: &dyn Fn(&Target) -> bool| r.iter().find(|r| r.target.as_ref().is_some_and(want)).unwrap().role;
+        let window = |id: &'static str| move |t: &Target| matches!(t, Target::Window { win, .. } if win == id);
+        assert_eq!(role(&window("w1")), None, "split: its pane's row says it");
+        assert_eq!(
+            role(&|t| matches!(t, Target::Pane { pane, .. } if pane == "t2")),
+            Some(Role::Lead)
+        );
+        assert_eq!(role(&|t| matches!(t, Target::Pane { pane, .. } if pane == "t1")), None);
+        assert_eq!(role(&window("w2")), Some(Role::Lead), "its only pane");
+        assert_eq!(role(&window("w3")), None, "an agent on its own");
     }
 
     #[test]

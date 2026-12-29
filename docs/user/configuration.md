@@ -136,9 +136,9 @@ The badge at the start of the tab bar: what your keys do now. Any text; `""` hid
 | `padding` | integer, 0-10 | `1` | Empty columns between the sidebar and the panes. |
 | `width` | integer, 10-80 | `26` | Starting width. Dragging its edge or resizing it with keys overrides this for your client. |
 | `workspace_row` | template | `"{state} {workspace} {home} {branch}"` | A workspace's row. `{branch}` shows on the current workspace's row only; the chooser (`C-b w`) shows every branch. |
-| `window_row` | template | `"{state} {window} {panes}"` | A window's row. |
-| `pane_row` | template | `"{state} {summary}"` | A pane's row. |
-| `agent_row` | template | `"{state} {summary} {workspace}"` | A row in the agents list. |
+| `window_row` | template | `"{state} {role} {window} {panes}"` | A window's row. |
+| `pane_row` | template | `"{state} {role} {summary}"` | A pane's row. |
+| `agent_row` | template | `"{state} {role} {summary} {workspace}"` | A row in the agents list. |
 | `agent_sort` | `"grouped"`, `"priority"` | `"grouped"` | Agents in workspace order, or most urgent first (waiting, done, working, idle). |
 | `agents` | `"split"`, `"below"` | `"split"` | The sidebar in two (tree on top, agents below, each boxed), or the agents straight after the tree. |
 | `agents_height` | integer, 20-80 | `50` | With `split`: the most of the height the agents' box takes, in percent. It's only as tall as its agents need, and not there without any. |
@@ -159,7 +159,7 @@ Built in: `catppuccin-mocha`, `catppuccin-latte`, `tokyo-night`, `gruvbox-dark`,
 
 ### `[theme.custom]`
 
-Single colours over the theme, `name = colour`. Names: `fg`, `muted`, `surface`, `accent`, `accent_fg`, `badge`, `badge_fg`, `prefix`, `border`, `border_active`, `working`, `blocked`, `done`, `idle`, `unknown`, `mode_normal`, `mode_prefix`, `mode_sidebar`, `mode_dialog`. Any other name is an error.
+Single colours over the theme, `name = colour`. Names: `fg`, `muted`, `surface`, `accent`, `accent_fg`, `badge`, `badge_fg`, `lead`, `prefix`, `border`, `border_active`, `working`, `blocked`, `done`, `idle`, `unknown`, `mode_normal`, `mode_prefix`, `mode_sidebar`, `mode_dialog`. Any other name is an error.
 
 ```toml
 [theme.custom]

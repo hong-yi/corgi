@@ -7,6 +7,23 @@ use crate::worktree::quote;
 /// The agents that can lead: those whose way of taking a brief is known.
 pub const AGENTS: &[&str] = &["claude", "codex"];
 
+/// How the brief starts: what a running lead is known by.
+const OPENING: &str = "You are the lead agent of this project.";
+
+/// The agent running in `t` was started as a lead: its command line has the brief. Quitting it
+/// for a plain one in the shell it leaves isn't a lead any more.
+pub fn is(t: &hc_proto::Terminal) -> bool {
+    crate::status::agent(t).is_some()
+        && t.foreground
+            .as_ref()
+            .is_some_and(|f| f.argv.iter().any(|a| a.starts_with(OPENING)))
+}
+
+/// The agent in pane `p` leads: started as a lead, or has workers.
+pub fn leads(t: &hc_proto::Terminal, workers: &crate::workers::Workers, p: &str) -> bool {
+    is(t) || (crate::status::agent(t).is_some() && workers.contains_key(p))
+}
+
 /// What a lead is told. `{worker}` is how it starts a worker, `{worktrees}` the folder that
 /// `[worktrees] directory` names.
 ///
@@ -78,6 +95,34 @@ pub fn line(agent: &str, worktrees: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lead_is_known_by_its_brief() {
+        let running = |args: &[&str]| hc_proto::Terminal {
+            status: Some(hc_proto::Status {
+                state: "working".into(),
+                ..Default::default()
+            }),
+            foreground: Some(hc_proto::Foreground {
+                pid: 2,
+                name: "claude".into(),
+                argv: args.iter().map(|a| a.to_string()).collect(),
+                cwd: String::new(),
+            }),
+            ..Default::default()
+        };
+        for a in AGENTS {
+            assert!(is(&running(&[a, "--flag", &brief(a, "~/t")])));
+        }
+        assert!(!is(&running(&["claude"])));
+        assert!(!is(&running(&[
+            "claude",
+            "find where it says: You are the lead agent of this project."
+        ])));
+        let mut gone = running(&["claude", &brief("claude", "~/t")]);
+        gone.status = None;
+        assert!(!is(&gone), "no agent there now");
+    }
 
     #[test]
     fn briefs_are_filled_in() {

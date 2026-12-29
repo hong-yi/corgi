@@ -17,6 +17,8 @@ pub struct Theme {
     /// The workspace badge.
     pub badge: Color,
     pub badge_fg: Color,
+    /// A lead agent (its mark and name) and the marks of its workers.
+    pub lead: Color,
     /// The PREFIX badge and key-hint keys.
     pub prefix: Color,
     pub border: Color,
@@ -62,6 +64,7 @@ const fn palette(
         accent_fg: rgb(on_accent),
         badge: rgb(badge),
         badge_fg: rgb(on_accent),
+        lead: rgb(badge),
         prefix: rgb(prefix),
         border: rgb(border),
         border_active: rgb(green),
@@ -123,6 +126,7 @@ pub fn builtin(name: &str) -> Option<Theme> {
             accent_fg: Color::Black,
             badge: Color::Magenta,
             badge_fg: Color::Black,
+            lead: Color::Magenta,
             prefix: Color::Yellow,
             border: Color::DarkGray,
             border_active: Color::Green,
@@ -222,6 +226,7 @@ impl Theme {
                 "accent_fg" => &mut t.accent_fg,
                 "badge" => &mut t.badge,
                 "badge_fg" => &mut t.badge_fg,
+                "lead" => &mut t.lead,
                 "prefix" => &mut t.prefix,
                 "border" => &mut t.border,
                 "border_active" => &mut t.border_active,

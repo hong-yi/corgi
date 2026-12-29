@@ -34,6 +34,10 @@ An agent is a program that reports its status (OSC 7501; see [agent status](agen
 
 A program that never reports status has no summary, so with `"auto"` its pane shows the folder, and with `"agent"` it has no title.
 
+### A lead agent
+
+The title of an agent that [leads others](projects.md) starts with a `LEADER` badge, filled like the mode's (`NORMAL`) in the status bar, in the theme's `lead` colour. A narrow pane has a short `L` badge instead, as the agent's row in the sidebar does, and a very narrow one neither.
+
 ## How it's drawn (`panes.title_shape`)
 
 | Value | Where | Looks like | Font |

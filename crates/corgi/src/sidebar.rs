@@ -6,7 +6,7 @@
 use crate::config::{AgentSort, AgentsPlace, Indicators, Sidebar};
 use crate::status::{self, Agent};
 use crate::theme::Theme;
-use crate::tree::{Row, Target};
+use crate::tree::{Role, Row, Target};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -59,7 +59,12 @@ pub enum Hit {
 }
 
 /// Fill a row template. Tokens with no value vanish along with doubled spaces.
-fn expand(template: &str, state: Option<Span<'static>>, get: &dyn Fn(&str) -> Option<String>) -> Vec<Span<'static>> {
+fn expand(
+    template: &str,
+    state: Option<Span<'static>>,
+    role: Option<Span<'static>>,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let mut text = String::new();
     let mut rest = template;
@@ -71,8 +76,8 @@ fn expand(template: &str, state: Option<Span<'static>>, get: &dyn Fn(&str) -> Op
             break;
         };
         let token = &rest[start + 1..start + end];
-        if token == "state" {
-            if let Some(s) = &state {
+        if token == "state" || token == "role" {
+            if let Some(s) = if token == "state" { &state } else { &role } {
                 spans.push(Span::raw(std::mem::take(&mut text)));
                 spans.push(s.clone());
             }
@@ -90,7 +95,10 @@ fn expand(template: &str, state: Option<Span<'static>>, get: &dyn Fn(&str) -> Op
         }
         s.content = t.into();
     }
-    if let Some(first) = spans.iter_mut().find(|s| !s.content.is_empty()) {
+    // A badge keeps its padding.
+    if let Some(first) = spans.iter_mut().find(|s| !s.content.is_empty())
+        && first.style == Style::default()
+    {
         first.content = first.content.trim_start().to_string().into();
     }
     spans.retain(|s| !s.content.is_empty());
@@ -125,6 +133,31 @@ fn mute(body: &mut Vec<Span<'static>>, needle: &str, t: &Theme) {
 
 pub fn glyph(state: Option<Agent>, indicators: Indicators, t: &Theme) -> Option<Span<'static>> {
     state.map(|a| Span::styled(status::glyph(a, indicators), Style::new().fg(status::color(a, t))))
+}
+
+/// `{role}`: a filled ` L ` for a lead, `↳` for a worker.
+fn role(role: Option<Role>, t: &Theme) -> Option<Span<'static>> {
+    role.map(|r| match r {
+        Role::Lead => Span::styled(crate::pane_title::LEAD, crate::pane_title::lead_style(t)),
+        Role::Worker => Span::styled("↳", Style::new().fg(t.lead)),
+    })
+}
+
+/// A lead's name in its colour: what `body` has no style for yet.
+fn paint_lead(body: &mut [Span<'static>], row: &Row, t: &Theme) {
+    if row.role == Some(Role::Lead) {
+        for s in body.iter_mut().filter(|s| s.style == Style::default()) {
+            s.style.fg = Some(t.lead);
+        }
+    }
+}
+
+/// On a highlighted row, the lead colour gives way to the row's own, which is made to be read
+/// on the highlight.
+pub fn on_highlight(spans: &mut [Span<'static>], t: &Theme) {
+    for s in spans.iter_mut().filter(|s| s.style.fg == Some(t.lead)) {
+        s.style.fg = None;
+    }
 }
 
 /// The guide lines in front of each row, showing what's nested in what: `├─` for a row with
@@ -262,7 +295,7 @@ pub fn tree_line(
         k => k.strip_prefix("label:").and_then(|l| row.labels.get(l).cloned()),
     };
     let mut spans = vec![indent, Span::styled(arrow, Style::new().fg(t.muted)), Span::raw(" ")];
-    let mut body = expand(template, glyph(state, ind, t), &get);
+    let mut body = expand(template, glyph(state, ind, t), role(row.role, t), &get);
     // The branch and the home mark read as secondary.
     if matches!(row.target, Some(Target::Workspace(_))) {
         if let Some(b) = &branch {
@@ -277,6 +310,7 @@ pub fn tree_line(
     {
         mute(&mut body, b, t);
     }
+    paint_lead(&mut body, row, t);
     spans.extend(body);
     (spans, row.foldable.then_some(col))
 }
@@ -467,7 +501,7 @@ impl View<'_> {
             } else {
                 surface
             };
-            let (spans, fold) = if self.collapsed {
+            let (mut spans, fold) = if self.collapsed {
                 (
                     vec![glyph(row.state, self.indicators, t).unwrap_or(Span::raw("·"))],
                     None,
@@ -483,6 +517,9 @@ impl View<'_> {
             } else {
                 tree_line(row, &guide[k], self.config, t, self.indicators)
             };
+            if Some(k) == here || (self.cursor.is_some() && row.target == self.cursor) {
+                on_highlight(&mut spans, t);
+            }
             put(buf, tree_area, &mut y, spans, style, row.target.clone(), fold);
         }
 
@@ -552,7 +589,7 @@ impl View<'_> {
         let (start, shown) = agent_window(agents.len(), room, at);
         let more = agents.len() - start - shown;
         for a in &agents[start..start + shown] {
-            let spans = if self.collapsed {
+            let mut spans = if self.collapsed {
                 vec![glyph(a.row.state, self.indicators, t).unwrap_or(Span::raw("·"))]
             } else {
                 let r = &a.row;
@@ -566,14 +603,21 @@ impl View<'_> {
                     k => k.strip_prefix("label:").and_then(|l| r.labels.get(l).cloned()),
                 };
                 // Where it is reads as secondary to what it's doing.
-                let mut body = expand(&self.config.agent_row, glyph(r.state, self.indicators, t), &get);
+                let mut body = expand(
+                    &self.config.agent_row,
+                    glyph(r.state, self.indicators, t),
+                    role(r.role, t),
+                    &get,
+                );
                 if !r.workspace.is_empty() {
                     mute(&mut body, &r.workspace, t);
                 }
+                paint_lead(&mut body, r, t);
                 body
             };
             let target = a.target();
             let style = if self.agent_cursor.as_ref() == Some(&target) {
+                on_highlight(&mut spans, t);
                 Style::new().bg(t.prefix).fg(t.accent_fg).add_modifier(Modifier::BOLD)
             } else {
                 surface
@@ -653,8 +697,11 @@ mod tests {
     #[test]
     fn templates_drop_missing_tokens() {
         let get = |k: &str| (k == "workspace").then(|| "proj".to_string());
-        let s = expand("{state} {workspace} {branch} {label:x}", None, &get);
+        let s = expand("{state} {workspace} {branch} {label:x}", None, None, &get);
         assert_eq!(s.iter().map(|s| s.content.as_ref()).collect::<String>(), "proj ");
+        let badge = role(Some(Role::Lead), &builtin("catppuccin-mocha").unwrap());
+        let s = expand("{role} {workspace}", None, badge, &get);
+        assert_eq!(s[0].content, " L ", "a badge in front keeps its padding");
     }
 
     #[test]
@@ -782,6 +829,71 @@ mod tests {
         );
         assert_eq!(buf[(10, 2)].symbol(), "⌂");
         assert_eq!(buf[(10, 2)].fg, theme.muted, "the home mark is muted");
+    }
+
+    #[test]
+    fn a_lead_and_its_workers_are_marked() {
+        let theme = builtin("catppuccin-mocha").unwrap();
+        let lead = |id: &str, current: bool| Row {
+            target: Some(Target::Window {
+                ws: "s1".into(),
+                win: id.into(),
+            }),
+            foldable: true,
+            open: true,
+            current,
+            window: "0:Plan".into(),
+            role: Some(Role::Lead),
+            ..Default::default()
+        };
+        let worker = Row {
+            target: Some(Target::Worker {
+                ws: "s1".into(),
+                win: "w1".into(),
+                pane: "t1".into(),
+                addr: "t2".into(),
+            }),
+            depth: 1,
+            summary: "Fix login".into(),
+            state: Some(Agent::Working),
+            role: Some(Role::Worker),
+            ..Default::default()
+        };
+        let shell = Row {
+            target: Some(Target::Window {
+                ws: "s1".into(),
+                win: "w3".into(),
+            }),
+            window: "2:zsh".into(),
+            ..Default::default()
+        };
+        let cfg = Sidebar::default();
+        let area = Rect::new(0, 0, 40, 6);
+        let mut buf = Buffer::empty(area);
+        View {
+            tree: &[lead("w1", false), worker, lead("w2", true), shell],
+            agents: &[],
+            config: &cfg,
+            theme: &theme,
+            indicators: Indicators::Dots,
+            collapsed: false,
+            boxed: false,
+            cursor: None,
+            agent_cursor: None,
+            focused: false,
+        }
+        .render(area, &mut buf);
+        let row = |y| text(&buf, y).trim_end_matches('│').trim_end().to_string();
+        assert_eq!(row(1), " ▾  L  0:Plan");
+        assert!(row(2).ends_with(" ↳ Fix login"), "{}", row(2));
+        assert_eq!(row(4), "   2:zsh");
+        assert!((3..6).all(|x| buf[(x, 1)].bg == theme.lead), "filled");
+        assert_eq!(buf[(4, 1)].fg, theme.accent_fg);
+        assert_eq!(buf[(7, 1)].fg, theme.lead, "its name too");
+        assert_eq!(buf[(3, 4)].fg, theme.fg, "a plain window");
+        assert_eq!(buf[(7, 3)].bg, theme.accent, "where you are");
+
+        assert_eq!(buf[(7, 3)].fg, theme.accent_fg, "still readable on the highlight");
     }
 
     #[test]

@@ -5,6 +5,11 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Pane titles: a lead agent's title starts with a `LEADER` badge. See [pane tabs](docs/user/pane-tabs.md#a-lead-agent).
+- Sidebar: a lead agent has a filled `L` badge, and the agents it started are marked `↳`, in a colour of their own (`lead` in `[theme.custom]`), so they're told apart from terminals and agents on their own, in the chooser too. An agent counts as a lead when it was started as one or has started others. If you've set your own `window_row`, `pane_row` or `agent_row`, add `{role}` to see it. See [sidebar tokens](docs/user/sidebar-tokens.md).
+
 ## [0.2.12] - 2026-12-29
 
 ### Fixed

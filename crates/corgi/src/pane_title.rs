@@ -136,6 +136,29 @@ fn path_crumbs(t: &Terminal, home: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// A lead agent's badge in the sidebar, and in a title with no room for the whole word.
+pub const LEAD: &str = " L ";
+
+/// A lead's badges are filled, like the mode's in the status bar.
+pub fn lead_style(t: &Theme) -> Style {
+    Style::new().bg(t.lead).fg(t.accent_fg).add_modifier(Modifier::BOLD)
+}
+
+/// A lead's badge in front of its title; the short one in a narrow pane. Returns what's left of the row for the title: all of it when there's no room
+/// for either.
+pub fn render_lead(buf: &mut Buffer, (x, y, width): (u16, u16, u16), t: &Theme) -> (u16, u16, u16) {
+    let badge = match width {
+        30.. => " LEADER ",
+        14.. => LEAD,
+        _ => return (x, y, width),
+    };
+    let w = badge.width() as u16;
+    // In line with a title's text; the space before it covers the border a title can sit on.
+    buf.set_stringn(x, y, " ", 1, Style::new());
+    buf.set_stringn(x + 1, y, badge, w as usize, lead_style(t));
+    (x + 1 + w, y, width - 1 - w)
+}
+
 /// Breadcrumbs on their own row: `x`, `y`, `width`. The last crumb stands out (lit when the
 /// pane is focused); when they don't fit, the first ones give way to `…`. The circle goes at
 /// the row's end, as on a title line.
@@ -363,6 +386,32 @@ mod tests {
         assert_eq!(without_user_host("ssh me@mac: hi"), "ssh me@mac: hi");
         assert_eq!(without_user_host("me@mac:"), "me@mac:");
         assert_eq!(without_user_host("@mac: x"), "@mac: x");
+    }
+
+    #[test]
+    fn a_leads_title_starts_with_its_badge() {
+        let theme = crate::theme::builtin("catppuccin-mocha").unwrap();
+        let row = |buf: &Buffer| {
+            (0..buf.area.width)
+                .map(|x| buf[(x, 0)].symbol().to_string())
+                .collect::<String>()
+        };
+        let crumbs = ["corgi".to_string(), "claude".to_string()];
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 36, 1));
+        let at = render_lead(&mut buf, (0, 0, 36), &theme);
+        render_crumbs(&mut buf, at, &crumbs, true, Some(("●", theme.idle)), &theme);
+        assert_eq!(row(&buf), "  LEADER  corgi › claude          ● ");
+        assert!((1..9).all(|x| buf[(x, 0)].bg == theme.lead), "filled");
+        assert_eq!(buf[(2, 0)].fg, theme.accent_fg);
+        assert_eq!((buf[(0, 0)].bg, buf[(9, 0)].bg), (Color::Reset, Color::Reset));
+
+        // On the border line, in a narrow pane: the short one. Narrower still, the title alone.
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 30, 1));
+        buf.set_string(0, 0, "─".repeat(30), Style::new());
+        let at = render_lead(&mut buf, (1, 0, 29), &theme);
+        render_line(&mut buf, at, "Plan", true, None, &theme);
+        assert!(row(&buf).starts_with("─  L  Plan ─"), "{}", row(&buf));
+        assert_eq!(render_lead(&mut buf, (0, 0, 13), &theme), (0, 0, 13), "no room");
     }
 
     fn shell(cwd: &str) -> Terminal {

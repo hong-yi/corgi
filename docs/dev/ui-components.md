@@ -129,6 +129,7 @@ background. Tokens:
 | `fg`, `muted`, `surface` | text, dimmed text, the tab bar's and sidebar's background |
 | `accent`, `accent_fg` | the active tab, selections, text on accent |
 | `badge`, `badge_fg` | badges |
+| `lead` | a lead agent's mark and name, its workers' marks |
 | `prefix` | key-hint keys and the prefix colour |
 | `border`, `border_active` | borders, and the focused pane's |
 | `working`, `blocked`, `done`, `idle`, `unknown` | agent states |
