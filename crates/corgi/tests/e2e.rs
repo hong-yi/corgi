@@ -1630,6 +1630,78 @@ fn split_panes_in_their_own_boxes_or_sharing_dividers() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+/// The folders listed under New Workspace's Folder field, on 80x24: filtering, choosing, filling
+/// in, going on into one, and Enter taking what's typed.
+#[test]
+fn folders_are_listed_as_you_type() {
+    let Some(core) = Core::start("fo") else { return };
+    core.config("[panes]\ntitle = \"off\"\n");
+    let proj = core.dir.join("proj");
+    for d in ["Alpha/inner", "alto", "beta", ".hidden"] {
+        std::fs::create_dir_all(proj.join(d)).unwrap();
+    }
+    let mut h = Corgi::spawn_sized(&core, &core.dir, &[], (80, 24));
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    let pause = || std::thread::sleep(Duration::from_millis(250));
+    let has = |s: &[String], text: &str| s.iter().any(|l| l.contains(text));
+
+    h.typ("\x02N");
+    let s = h.wait_for("New Workspace", 5);
+    assert!(has(&s, "Tab next · Enter create · Esc cancel"), "{s:#?}");
+    pause();
+    h.typ(&format!("\x15{}/", proj.display()));
+    let s = h.wait_for("beta/", 5);
+    assert!(has(&s, "Alpha/") && has(&s, "alto/") && !has(&s, ".hidden"), "{s:#?}");
+    assert!(!has(&s, "> "), "none chosen: {s:#?}");
+    h.typ("AL");
+    let s = h.wait_for("> Alpha/", 5);
+    assert!(has(&s, "alto/") && !has(&s, "beta/"), "{s:#?}");
+    assert!(has(&s, "Esc close list"), "{s:#?}");
+    h.typ("\x1b[B");
+    h.wait_for("> alto/", 5);
+    // Enter: what's typed, which isn't a folder, whatever is chosen.
+    h.typ("\r");
+    let s = h.wait_for("✗ /", 5);
+    assert!(
+        s.iter().any(|l| l.contains("Folder") && l.contains("proj/AL ")),
+        "{s:#?}"
+    );
+    // Esc closes the list and not the dialog.
+    h.typ("\x7f");
+    h.wait_for("> Alpha/", 5);
+    h.typ("\x1b");
+    let s = h.wait_for("Esc cancel", 5);
+    assert!(has(&s, "New Workspace") && !has(&s, "Alpha/"), "{s:#?}");
+    pause();
+    // Tab fills one in, then the one chosen inside it; with none chosen, it moves on to Name.
+    h.typ("l");
+    h.wait_for("> Alpha/", 5);
+    h.typ("\t");
+    h.wait_for("inner/", 5);
+    h.typ("\x1b[B");
+    h.wait_for("> inner/", 5);
+    h.typ("\t");
+    h.wait_for("no folders in it", 5);
+    h.typ("\tdeep");
+    h.wait_for("deep", 5);
+    h.typ("\r");
+    let end = Instant::now() + Duration::from_secs(10);
+    while live(&core).len() != 2 {
+        assert!(Instant::now() < end, "no workspace:\n{}", h.screen().join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // `pwd` until it's the new workspace's shell that answers.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !has(&h.screen(), "Alpha/inner") {
+        assert!(Instant::now() < end, "{:#?}", h.screen());
+        h.typ("pwd\r");
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
 #[test]
 fn new_window_and_workspace_dialogs() {
     let Some(core) = Core::start("dl") else { return };
@@ -1909,9 +1981,10 @@ fn new_workspace_in_a_git_worktree() {
         pause();
         h.typ(&format!("\x15{folder}"));
         pause();
-        // Folder, Name, Machine, Program, then Worktree: switch it on; Branch appears.
+        // Folder, Name, Machine, Program, then Worktree: switch it on; Branch appears. (C-n: with
+        // folders listed, ↓ moves among them.)
         for _ in 0..4 {
-            h.typ("\x1b[B");
+            h.typ("\x0e");
             pause();
         }
         h.typ(" ");
@@ -2988,6 +3061,17 @@ fn a_machine_reached_by_a_command() {
     pause();
     h.typ("echo remote-$((6*7))\r");
     h.wait_for("remote-42", 10);
+    // New Window there: its folders aren't on this machine, so none are listed.
+    h.typ("\x02C");
+    h.wait_for("New Window", 5);
+    pause();
+    h.typ("\x0e\x0e\x15/");
+    pause();
+    let s = h.screen();
+    assert!(s.iter().any(|l| l.contains("Folder") && l.contains("  / ")), "{s:#?}");
+    assert!(s.iter().any(|l| l.contains("Esc cancel")), "{s:#?}");
+    h.typ("\x1b");
+    pause();
     // The segment follows the workspace there; its branch comes from there.
     h.wait_for("[emcx]", 10);
     if git_ok {

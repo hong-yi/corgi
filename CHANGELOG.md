@@ -5,6 +5,18 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- Dialogs: a folder field (New Workspace, New Window, New Project) lists the folders that match as you type, whatever the case. `↓` and `↑` choose one, `Tab` fills it in and lists what's inside it, and a click fills one in too. `Enter` still takes the folder that's in the field. See [folder fields](docs/user/workspaces-and-windows.md#folder-fields).
+
+### Changed
+
+- Dialogs: while folders are listed, `Tab` fills in the chosen one instead of what the matches start with, the arrows move in the list and not between fields, and `Esc` closes the list before it cancels the dialog. `C-n` and `C-p` still go to the next and previous field.
+
+### Fixed
+
+- Dialogs: New Window for a workspace on another machine, and a new worktree's Path there, no longer complete to this machine's folders.
+
 ## [0.2.14] - 2026-12-30
 
 ### Added

@@ -129,6 +129,8 @@ pub enum Msg {
     Connected(Result<Client, Error>),
     /// Machines and templates, for an open dialog.
     Lists(dialogs::Lists),
+    /// What's in a folder that took a while to read, for an open dialog's list.
+    Folders(String, Result<Vec<String>, &'static str>),
     /// A worktree for a new workspace was made (or not).
     Worktree(dialogs::Made),
     /// A usage segment's latest reading: (generation, segment, target revision, reading).
@@ -745,6 +747,7 @@ impl App {
                 self.scan_done();
             }
             Msg::Lists(l) => self.lists_arrived(l),
+            Msg::Folders(dir, names) => self.folders_arrived(&dir, names),
             Msg::Worktree(m) => self.worktree_made(m),
             Msg::Usage(generation, i, rev, r) => self.usage_arrived(generation, i, rev, r),
             Msg::PopupStarted(r, ask) => self.popup_started(r, ask),
@@ -1709,6 +1712,7 @@ mod actions;
 mod copymode;
 mod dialogs;
 mod draw;
+mod folders;
 mod keyboard;
 mod machines;
 mod menus;

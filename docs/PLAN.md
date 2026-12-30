@@ -321,7 +321,7 @@ layouts.
   - Validation messages. `Tab`/`S-Tab` move between fields, `Enter` submits, `Esc` cancels.
   - Its own key table. Mouse support. Centered layout that adapts to the terminal size.
 - [~] Path completion:
-  - [x] Local: std::fs. Folders only; hidden ones when you type the dot; Tab completes to the one match or the common start and lists the rest under the field.
+  - [x] Local (`folders.rs`): the folders that match are listed under the field as you type, whatever the case; hidden ones when you type the dot. ↓ ↑ choose, Tab fills in and goes on into the folder (or on to the next field with none chosen), Enter takes what's typed, Esc closes the list. A folder is read once while it's listed, on a thread of its own when it's slow (`app/folders.rs`).
   - Remote: `machine.exec ls`, or `file.read` against the target machine (`on`).
 - [x] **New Workspace** dialog (`C-b N`, `dialog new-workspace`). The folder is checked when it's on this machine. Fields:
   - Name: optional; auto-named from the folder.

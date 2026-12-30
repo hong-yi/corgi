@@ -392,9 +392,9 @@ impl App {
             return;
         }
         let machine_before = d.form.value("machine");
-        // Folder completion only makes sense on this machine.
-        let local = d.form.value("machine").is_empty();
-        for key in ["folder", "cwd"] {
+        // Only this machine's folders can be listed.
+        let local = !self.elsewhere(&d.form);
+        for key in ["folder", "cwd", "path"] {
             if let Some(f) = d.form.get_mut(key) {
                 f.kind = crate::form::Kind::Path { local };
             }
@@ -457,13 +457,16 @@ impl App {
                 f.placeholder = format!("{}/<repository>/<branch>", self.config.worktrees.directory);
             }
         }
+        self.read_folders();
     }
 
-    /// A click while a dialog is up: on a field focuses it; anywhere else is ignored.
+    /// A click while a dialog is up: on a field focuses it, on a listed folder fills it in;
+    /// anywhere else is ignored.
     pub(super) fn dialog_click(&mut self, x: u16, y: u16) {
         if let Mode::Dialog(d) = &mut self.mode {
-            d.form.click(x, y);
+            d.form.click(x, y, &home());
         }
+        self.read_folders();
     }
 
     /// What the New Workspace or New Window form makes is on another machine.
@@ -907,7 +910,7 @@ fn folder(text: &str, local: bool) -> Result<String, String> {
     if text.is_empty() {
         return Err("a folder is needed".into());
     }
-    let path = crate::form::expand_home(text.trim_end_matches('/'), &home());
+    let path = crate::folders::expand_home(text.trim_end_matches('/'), &home());
     let path = if path.is_empty() { "/".to_string() } else { path };
     if local && !std::path::Path::new(&path).is_dir() {
         return Err(format!("{text} isn't a folder here"));

@@ -14,7 +14,7 @@ impl App {
             Action::ReloadConfig(path) => {
                 // Another file: that one, from now on (C-b R reads it again).
                 if let Some(p) = path {
-                    let p = std::path::PathBuf::from(crate::form::expand_home(&p, &super::dialogs::home()));
+                    let p = std::path::PathBuf::from(crate::folders::expand_home(&p, &super::dialogs::home()));
                     if !p.is_file() {
                         self.notify(format!("source-file: no file {}", p.display()));
                         return;
@@ -67,7 +67,7 @@ impl App {
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 // `~` is home here, as tmux has it (a new workspace starts on this machine).
-                let cwd = cwd.map(|c| crate::form::expand_home(&c, &super::dialogs::home()));
+                let cwd = cwd.map(|c| crate::folders::expand_home(&c, &super::dialogs::home()));
                 if !worktree {
                     let folder = cwd.or_else(|| self.focused_cwd()).unwrap_or(here);
                     self.new_workspace(folder);
@@ -905,7 +905,7 @@ impl App {
     /// which only it knows, so `~` is left for it (core starts a terminal there in its home).
     fn home_for(&self, c: &str, machine: Option<&str>) -> String {
         match machine {
-            None => crate::form::expand_home(c, &super::dialogs::home()),
+            None => crate::folders::expand_home(c, &super::dialogs::home()),
             Some(_) => c.to_string(),
         }
     }

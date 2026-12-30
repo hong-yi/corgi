@@ -41,7 +41,7 @@ as the name. See [navigation](navigation.md).
 
 | Field | What it does |
 |---|---|
-| Folder | Where the workspace starts. Defaults to the focused pane's folder (home shown as `~`). Tab completes folder names on this machine; type a `.` to see hidden folders. A folder on this machine must exist. |
+| Folder | Where the workspace starts. Defaults to the focused pane's folder (home shown as `~`). On this machine, the folders that match are [listed as you type](#folder-fields). A folder on this machine must exist. |
 | Name | Optional. Empty: the workspace is named after its folder (see below). |
 | Machine | "this machine", or another machine core knows, with its state when it isn't connected. Choosing another machine resets Folder to `~` there. See [remote machines](remote-machines.md). |
 | Program | What the first pane runs: a shell, a core template (`template: name`), or an agent found on your `PATH` (`claude`, `codex`, `gemini`, `opencode`, `aider`, `amp`, `goose`, `cursor-agent`), or one of those leading others (`claude`, `codex`; see [projects](projects.md)). |
@@ -129,14 +129,44 @@ The New Workspace, New Window and Rename dialogs share these keys:
 
 | Key | Does |
 |---|---|
-| `Tab` / `S-Tab`, `↓` / `↑`, `C-n` / `C-p` | Next / previous field. In a folder field, `Tab` completes first and moves on only when there is nothing to add. |
+| `Tab` / `S-Tab`, `↓` / `↑`, `C-n` / `C-p` | Next / previous field. While folders are listed, `Tab`, `↓` and `↑` work [in the list](#folder-fields). |
 | `Enter` | Create (or rename). |
-| `Esc`, `C-c`, `C-g` | Cancel. |
+| `Esc`, `C-c`, `C-g` | Cancel. While folders are listed, `Esc` closes the list first. |
 | `←` / `→`, `Space` | Change a select field; `Space` flips a switch. |
 | `C-a C-e C-b C-f C-d C-k C-u C-w`, arrows, `Home` / `End` | Edit a text field, emacs style. |
 
 A click on a field focuses it. If a value is wrong (a folder that doesn't exist here, say), the
 dialog says why and stays open.
+
+### Folder fields
+
+As you type in a folder field, the folders that match what you've typed so far are listed under it:
+
+```
+ Folder   ~/workspace/co
+          > cookbook/
+            core-tools/
+            corgi/
+```
+
+| Key | Does |
+|---|---|
+| `↓` / `↑` | Choose a folder (marked `>`). |
+| `Tab` | Fill in the chosen folder, and list what's in it. With none chosen, go to the next field. |
+| `Enter` | Create, with the folder that's in the field. What's only chosen in the list doesn't count. |
+| `S-Tab`, `C-p` / `C-n` | Previous / next field, leaving what you typed as it is. |
+| `Esc` | Close the list; `Esc` again cancels the dialog. `C-c` and `C-g` cancel at once. |
+
+- Upper and lower case don't matter. Hidden folders are listed once the name you're typing starts
+  with a `.`.
+- The first match is chosen for you once you've typed part of a name. Right after a `/` none is, so
+  `Tab` `Tab` fills in a folder and moves on, and `↓` `Tab` goes further into it.
+- The list opens when you change the field, not before: type a `/` after the folder that's there to
+  see what's in it. `Tab` in a field you haven't changed goes to the next one.
+- When not all of them fit, the last row says how many more there are.
+- A click on a folder fills it in.
+- Folders on another machine aren't listed. The Path of a new [worktree](worktrees.md) works the
+  same way as Folder.
 
 ## Renaming
 

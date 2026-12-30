@@ -52,13 +52,14 @@ Inside `crates/corgi/src`:
   `--socket`, `--config`, `--default-config`.
 - `app/`: the `App` and its loop. `mod.rs` holds state, `Msg`, the loop, connection handling, spawning and pane
   geometry; `actions.rs` runs an `Action`; `keyboard.rs` routes keys by `Mode`; `draw.rs` draws; the other files
-  are one feature each (`dialogs`, `menus`, `copymode`, `popup`, `worktrees`, `machines`, `usage`, `notify`,
-  `paste`, `mouse`, `narrow`).
+  are one feature each (`dialogs`, `folders`, `menus`, `copymode`, `popup`, `worktrees`, `machines`, `usage`,
+  `notify`, `paste`, `mouse`, `narrow`).
 - `pane.rs`: one pane, its `Vt` and its attach stream.
 - `hold.rs`: idle viewers that keep hidden panes at their size.
-- Pure modules beside `app/`: `layout.rs`, `model.rs`, `keys.rs`, `commands.rs`, `form.rs`, `menu.rs`, `copy.rs`,
-  `chooser.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`, `toast.rs`, `keyhints.rs`, `keylist.rs`,
-  `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`, `zoom_strip.rs`.
+- Pure modules beside `app/`: `layout.rs`, `model.rs`, `keys.rs`, `commands.rs`, `form.rs`, `folders.rs` (all but
+  its `read`), `menu.rs`, `copy.rs`, `chooser.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`,
+  `toast.rs`, `keyhints.rs`, `keylist.rs`, `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`,
+  `zoom_strip.rs`.
 - IO helpers: `term.rs` (the host terminal guard), `display.rs` (host colour query), `persist.rs` (local files),
   `personas.rs` (the lead's workers' personas: `.claude/agents/`, built in and written to the state folder),
   `process.rs` (bounded program runs), `usage_sources.rs`, `clipboard.rs`, `host_notify.rs`, `paths.rs`.

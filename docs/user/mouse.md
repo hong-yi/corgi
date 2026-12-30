@@ -23,8 +23,8 @@ See [navigation](navigation.md#action-menus) for what the menus hold. Over a pan
 uses the mouse, clicks go to the program; hold `Shift` to get the table above (see
 [below](#programs-that-use-the-mouse)).
 
-While a dialog is open, a click on one of its fields focuses that field, and other clicks are
-ignored. While a menu is open, any click closes it; pick an entry with its key or `Enter`. While a
+While a dialog is open, a click on one of its fields focuses that field, a click on a folder listed
+under a field fills it in, and other clicks are ignored. While a menu is open, any click closes it; pick an entry with its key or `Enter`. While a
 popup is open, left clicks and the wheel do nothing, and the program in the popup doesn't get the
 mouse.
 

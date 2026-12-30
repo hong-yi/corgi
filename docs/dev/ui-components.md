@@ -108,19 +108,27 @@ The key hints across the bottom are the one exception: they span the window's wi
 
 ## The form framework
 
-`form.rs` is pure apart from listing folders for completion.
+`form.rs` is pure, with one field and its editing in `form/field.rs`, and the list of folders in `folders.rs`.
 
-- `Field` constructors: `Field::text`, `Field::path` (Tab completes folders on this machine when `local`),
-  `Field::select` (`(value, label)` options; ← → or Space), `Field::toggle`. A field has a `key`, a `label`, a
-  `placeholder`, an optional `note` under it, and `hidden` (not shown, skipped by Tab).
+- `Field` constructors: `Field::text`, `Field::path` (when `local`, on this machine: lists matching folders as
+  it's typed), `Field::select` (`(value, label)` options; ← → or Space), `Field::toggle`. A field has a `key`, a `label`, a
+  `placeholder`, and `hidden` (not shown, skipped by Tab).
 - `Form::new(title, action, fields)`; `Form::confirm(title, action, message)` for a question with no fields
   (Enter or `y` goes ahead, Esc or `n` doesn't). `Form::message` holds lines above the fields; `true` marks a
   warning.
 - `Form::key` returns `Outcome::Stay | Cancel | Submit`. Tab / S-Tab (or ↓ ↑) move, text edits emacs style.
 - `Form::show(key, shown)` hides or reveals a field; `Form::value(key)` reads one; `Form::error` shows a validation
   message.
+- `Form::folders` (`folders.rs::Folders`) is the list under the focused path field: open from the first change to
+  the text until the field is left, submitted or Esc. After each key or click, `App::read_folders`
+  (`app/folders.rs`) reads the folder `Folders::wants` names, waiting 30 ms at most; a slower one arrives as
+  `Msg::Folders`. The same folder isn't read again while it's listed.
+- The list takes 6 rows (`folders::ROWS`), however many match. The dialog's top stays where `ui::centered` put it
+  without the list and its bottom moves down, once. On a screen too short for that, the list gets at least 3 rows
+  and the fields after it are cut.
 - `Form::render(area, buf, theme)` dims everything behind it, centres the box with `ui::centered`, and returns the
-  cursor position. `Form::click` focuses the field under the mouse (`Form::hits`).
+  cursor position. `Form::click` focuses the field under the mouse (`Form::hits`), or fills in
+  the listed folder there.
 
 ## Writing a new dialog
 

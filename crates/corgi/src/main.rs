@@ -11,6 +11,7 @@ mod copy;
 mod desktop;
 mod display;
 mod doctor;
+mod folders;
 mod form;
 mod hold;
 mod host_notify;

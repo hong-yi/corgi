@@ -377,12 +377,19 @@ New Workspace, New Window, Add Machine and the rename dialogs. Badge `NEW` or `R
 
 | Key | Does |
 |---|---|
-| `Tab` | Next field. In a path field, completes first: to the only match, or the matches' common start, and moves on only when there's nothing to add. |
+| `Tab`, `↓`, `C-n` | Next field. |
 | `S-Tab`, `↑`, `C-p` | Previous field. |
-| `↓`, `C-n` | Next field. |
 | `Enter` | Submit. |
 | `Esc`, `C-c`, `C-g` | Cancel. |
 | `C-t` | Add Machine only: run `hc machine add …` in a popup instead, where ssh can ask for passwords or host keys. |
+
+While folders are listed under a path field you're typing in ([folder fields](workspaces-and-windows.md#folder-fields)), these work in the list instead:
+
+| Key | Does |
+|---|---|
+| `↓`, `↑` | Choose a folder. `↑` from the first chooses none. |
+| `Tab` | Fill in the chosen folder and list what's in it. With none chosen, the next field. |
+| `Esc` | Close the list. Again: cancel. |
 
 In text and path fields:
 
