@@ -16,6 +16,7 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 ### Fixed
 
 - Dialogs: New Window for a workspace on another machine, and a new worktree's Path there, no longer complete to this machine's folders.
+- Dialogs: a paste goes into the field you're in, not to the pane behind the dialog, where a shell could run it. The chooser, the key list, menus and the worktrees and machines dialogs ignore a paste instead of passing it to the pane.
 
 ## [0.2.14] - 2026-12-30
 

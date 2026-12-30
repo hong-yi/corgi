@@ -127,5 +127,7 @@ Keep hints in sync when you change bindings:
 - `term::Guard::enter` enables raw mode, the alternate screen, bracketed paste, focus events, mouse capture (per
   `ui.mouse`), and the kitty keyboard flags when the host supports them.
 - Key releases are ignored (`App::input`).
-- Pastes go to the prompt, the popup, or the pane (`App::paste_into_pane`, bracketed by `Vt::encode_paste`).
+- Pastes go to the prompt, the popup, a dialog's focused field (`App::dialog_paste`, `Form::paste`), or the pane
+  (`App::paste_into_pane`, bracketed by `Vt::encode_paste`). The lists and menus over the panes ignore them: a new
+  `Mode` that covers the panes must be named in `App::input_event`, or a paste goes to the pane behind it.
 - Esc followed by more bytes in one read is Alt+key to crossterm. The e2e tests pause after Esc for that reason.

@@ -392,13 +392,7 @@ impl App {
             return;
         }
         let machine_before = d.form.value("machine");
-        // Only this machine's folders can be listed.
-        let local = !self.elsewhere(&d.form);
-        for key in ["folder", "cwd", "path"] {
-            if let Some(f) = d.form.get_mut(key) {
-                f.kind = crate::form::Kind::Path { local };
-            }
-        }
+        self.place_folders(&mut d.form);
         // While a worktree is being made, only Esc does anything (and the workspace still opens).
         if d.busy {
             if k.code != KeyCode::Esc {
@@ -467,6 +461,30 @@ impl App {
             d.form.click(x, y, &home());
         }
         self.read_folders();
+    }
+
+    /// A paste while a dialog is up: into its field, never the pane behind. Ignored while a
+    /// worktree is being made, as keys are.
+    pub(super) fn dialog_paste(&mut self, text: &str) {
+        let mut mode = std::mem::replace(&mut self.mode, Mode::Normal);
+        if let Mode::Dialog(d) = &mut mode
+            && !d.busy
+        {
+            self.place_folders(&mut d.form);
+            d.form.paste(text, &home());
+        }
+        self.mode = mode;
+        self.read_folders();
+    }
+
+    /// Say which machine the form's folders are on: only this one's can be listed.
+    fn place_folders(&self, f: &mut Form) {
+        let local = !self.elsewhere(f);
+        for key in ["folder", "cwd", "path"] {
+            if let Some(f) = f.get_mut(key) {
+                f.kind = crate::form::Kind::Path { local };
+            }
+        }
     }
 
     /// What the New Workspace or New Window form makes is on another machine.

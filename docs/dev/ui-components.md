@@ -120,7 +120,7 @@ The key hints across the bottom are the one exception: they span the window's wi
 - `Form::show(key, shown)` hides or reveals a field; `Form::value(key)` reads one; `Form::error` shows a validation
   message.
 - `Form::folders` (`folders.rs::Folders`) is the list under the focused path field: open from the first change to
-  the text until the field is left, submitted or Esc. After each key or click, `App::read_folders`
+  the text until the field is left, submitted or Esc. After each key, paste or click, `App::read_folders`
   (`app/folders.rs`) reads the folder `Folders::wants` names, waiting 30 ms at most; a slower one arrives as
   `Msg::Folders`. The same folder isn't read again while it's listed.
 - The list takes 6 rows (`folders::ROWS`), however many match. The dialog's top stays where `ui::centered` put it

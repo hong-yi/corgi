@@ -1702,6 +1702,84 @@ fn folders_are_listed_as_you_type() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+/// A paste with a dialog or a list open: into the dialog's folder or text field, and never into
+/// the pane behind, where it could run.
+#[test]
+fn a_paste_in_a_dialog_stays_there() {
+    let Some(core) = Core::start("pd") else { return };
+    // Every image pasted into a pane would go beside its terminal.
+    let png = core.dir.join("clip.png");
+    std::fs::write(&png, PNG).unwrap();
+    core.config(&format!(
+        "[paste]\nimages = \"always\"\nimage_command = \"cat {}\"\n[panes]\ntitle = \"off\"\n",
+        png.display()
+    ));
+    let proj = core.dir.join("proj");
+    std::fs::create_dir_all(proj.join("Alpha")).unwrap();
+    let ran = core.dir.join("ran");
+    let run = format!("touch {}\r", ran.display());
+    let paste = |text: &str| format!("\x1b[200~{text}\x1b[201~");
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    let pause = || std::thread::sleep(Duration::from_millis(250));
+    let field = |s: &[String], label: &str, text: &str| s.iter().any(|l| l.contains(label) && l.contains(text));
+
+    h.typ("\x02N");
+    h.wait_for("New Workspace", 5);
+    pause();
+    h.typ("\x15");
+    pause();
+    // The folder without the spaces and line ends around it, listed; not the line after it.
+    h.typ(&paste(&format!("\r\n  {}/al \r\n{run}", proj.display())));
+    let s = h.wait_for("> Alpha/", 5);
+    assert!(field(&s, "Folder", "proj/al "), "{s:#?}");
+    // A dropped image is its path, and an empty paste nothing.
+    h.typ("\x15");
+    pause();
+    h.typ(&paste(&png.display().to_string()));
+    h.typ(&paste(""));
+    pause();
+    let s = h.screen();
+    assert!(field(&s, "Folder", "clip.png "), "{s:#?}");
+    // A text field, then a choice.
+    h.typ(&format!("\x0e{}", paste("my name")));
+    pause();
+    h.typ(&format!("\x0e{}", paste(&run)));
+    pause();
+    let s = h.screen();
+    assert!(field(&s, "Name", "my name "), "{s:#?}");
+    h.typ("\x1b");
+    pause();
+    // The lists over the panes: the chooser, the key bindings, machines and the action menu.
+    for open in ["choose-tree", "list-keys", "choose-machine", "menu"] {
+        h.typ(&format!("\x02:{open}\r"));
+        pause();
+        let s = h.screen();
+        assert!(!s.iter().any(|l| l.contains("NORMAL")), "{open} isn't open: {s:#?}");
+        h.typ(&paste(&run));
+        pause();
+        h.typ("\x1b");
+        pause();
+    }
+
+    // The pane has an empty line still, and nothing ran in it.
+    h.typ("echo clean-$((6*7))\r");
+    let s = h.wait_for("clean-42", 10);
+    assert!(s.iter().any(|l| l.contains("$ echo clean-")), "{s:#?}");
+    for text in ["touch", "clip.png", "my name", "an image"] {
+        assert!(!s.iter().any(|l| l.contains(text)), "{text} in the pane: {s:#?}");
+    }
+    assert!(!ran.exists(), "it ran: {s:#?}");
+    // With nothing open, a paste is the pane's.
+    h.typ(&paste("echo pasted-$((6*7))"));
+    pause();
+    h.typ("\r");
+    h.wait_for("pasted-42", 10);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
 #[test]
 fn new_window_and_workspace_dialogs() {
     let Some(core) = Core::start("dl") else { return };

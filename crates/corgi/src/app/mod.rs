@@ -1622,6 +1622,9 @@ impl App {
             Event::Paste(text) => match &mut self.mode {
                 Mode::Prompt(p) => p.text.push_str(text.lines().next().unwrap_or("")),
                 Mode::Popup => self.popup_paste(&text),
+                Mode::Dialog(_) => self.dialog_paste(&text),
+                // These cover the panes, and have no use for it.
+                Mode::Chooser(_) | Mode::Keys(_) | Mode::Menu(..) | Mode::Worktrees(_) | Mode::Machines(_) => {}
                 _ => self.paste_into_pane(text),
             },
             // The frame drawn next takes the size the window has by then, and lays it all out (`draw`).

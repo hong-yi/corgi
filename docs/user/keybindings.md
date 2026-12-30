@@ -403,6 +403,8 @@ In text and path fields:
 | `C-u` | Delete to the start. |
 | `C-w` | Delete the word before the cursor (words end at spaces and `/`). |
 
+A paste goes in at the cursor: its first line, and in a path field without the spaces around it. A dropped file is its path. In other kinds of fields, in questions and in the lists over the panes (the chooser, `C-b ?`, menus, worktrees, machines) a paste does nothing. It never goes to the pane behind.
+
 In a select field, `←` and `→` (or `Space`) change the choice. A toggle flips with `Space`, `←` or `→`.
 
 While a dialog waits on something (making a worktree, reaching a machine), only `Esc` does anything.

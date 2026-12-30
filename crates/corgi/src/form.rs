@@ -172,6 +172,19 @@ impl Form {
         Outcome::Stay
     }
 
+    /// A paste, into the focused field if it takes text; anything else ignores it.
+    pub fn paste(&mut self, text: &str, home: &str) {
+        let Some(f) = self.fields.get_mut(self.focus) else {
+            return;
+        };
+        if f.paste(text) {
+            self.error = None;
+            if f.kind == (Kind::Path { local: true }) {
+                self.folders.typed(&f.text, home);
+            }
+        }
+    }
+
     /// A click: fill in the listed folder under it, or focus the field. True if it hit one.
     pub fn click(&mut self, x: u16, y: u16, home: &str) -> bool {
         let at = ratatui::layout::Position::new(x, y);
@@ -663,6 +676,60 @@ mod tests {
         let y = s.iter().position(|l| l.contains("Name")).unwrap() as u16;
         assert!(f.click(40, y, "/home"));
         assert_eq!((f.focus, f.folders.shown()), (1, false));
+    }
+
+    #[test]
+    fn a_paste_goes_in_at_the_cursor() {
+        let mut f = form();
+        typ(&mut f, "ab");
+        f.key(&key(KeyCode::Left), "/home");
+        f.error = Some("a name is needed".into());
+        f.paste("é \x1b\tx \r\nsecond\r", "/home");
+        assert_eq!(
+            f.value("name"),
+            "aé x b",
+            "one line, spaces and all, no control characters"
+        );
+        assert_eq!(f.error, None);
+        typ(&mut f, "|");
+        assert_eq!(f.value("name"), "aé x |b", "the cursor is after it");
+        f.paste("1\r2", "/home");
+        assert_eq!(f.value("name"), "aé x |1b", "a bare CR ends a line");
+        // Nothing to put in: nothing changes, the error neither.
+        f.error = Some("e".into());
+        for empty in ["", "\n", "\x07"] {
+            f.paste(empty, "/home");
+        }
+        assert_eq!((f.value("name").as_str(), f.error.as_deref()), ("aé x |1b", Some("e")));
+        // Other kinds of fields, and a question, ignore it.
+        for (at, name) in [(1, "prog"), (2, "wt")] {
+            f.focus = at;
+            let before = f.value(name);
+            f.paste(" y", "/home");
+            assert_eq!((f.value(name), f.fields[at].text.as_str()), (before, ""));
+        }
+        let mut q = Form::confirm("Close Pane", "close", Vec::new());
+        q.paste("y\r", "/home");
+        assert!(q.fields.is_empty() && !q.folders.shown());
+    }
+
+    #[test]
+    fn a_pasted_folder_is_listed() {
+        for text in ["~/work/CO", "  ~/work/CO ", "\r\n\t~/work/CO \r\n/other\n"] {
+            let mut f = new_workspace("");
+            f.paste(text, "/home");
+            read(&mut f, DISK);
+            assert_eq!(f.value("folder"), "~/work/CO", "{text:?}");
+            assert_eq!(f.folders.chosen(), Some("cookbook"));
+        }
+        // On from what's there, and with spaces inside it.
+        let mut f = new_workspace("~/work/");
+        f.paste("my notes\n", "/home");
+        assert_eq!(f.value("folder"), "~/work/my notes");
+        // Another machine's: nothing to list.
+        let mut f = Form::new("x", "go", vec![Field::path("dir", "Folder", "", false)]);
+        f.paste(" /srv \n", "/home");
+        assert_eq!((f.value("dir").as_str(), f.folders.shown()), ("/srv", false));
     }
 
     #[test]

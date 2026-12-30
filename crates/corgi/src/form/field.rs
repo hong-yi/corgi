@@ -96,6 +96,23 @@ impl Field {
         self.cursor = from;
     }
 
+    /// Paste `text` at the cursor: its first line, without control characters. A path goes in
+    /// without the spaces and line ends copied around it. True if anything went in.
+    pub(super) fn paste(&mut self, text: &str) -> bool {
+        let path = match self.kind {
+            Kind::Text => false,
+            Kind::Path { .. } => true,
+            Kind::Select { .. } | Kind::Toggle(_) => return false,
+        };
+        let text = if path { text.trim_start() } else { text };
+        // Terminals send a pasted line end as `\r` too.
+        let line = text.split(['\r', '\n']).next().unwrap_or_default();
+        let line: String = line.chars().filter(|c| !c.is_control()).collect();
+        let line = if path { line.trim() } else { &line };
+        self.insert(line);
+        !line.is_empty()
+    }
+
     /// Edit with `k`. True if it was an editing key.
     pub(super) fn edit(&mut self, k: &KeyEvent) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
