@@ -70,9 +70,15 @@ The refusal message for an old core tells people to run `hc update` (`check` in 
 
 1. `just check` passes, and the whole suite has passed three times on the release commit.
 2. No leftover test processes or git worktrees (see [testing.md](testing.md#after-an-e2e-run)).
-3. Version bumped in `Cargo.toml`; `CHANGELOG.md` has the version and date.
-4. A fast-forward merge to `main`, then a tag on it: `git tag v0.1.0 && git push origin v0.1.0`.
-5. Watch the `release` workflow; the release appears under the repo's Releases.
+3. The version: the next patch version, unless the policy above or the maintainer says otherwise. Look at the tags
+   first (`git fetch --tags`): never move or reuse one.
+4. Version bumped in `Cargo.toml` and `Cargo.lock`; `CHANGELOG.md` has the version and date. Both in one commit,
+   the release commit: `release: X.Y.Z`.
+5. A fast-forward merge to `main` (see [CONTRIBUTING](../../CONTRIBUTING.md#branches)), then a tag on that commit:
+   `git tag v0.1.0 && git push origin v0.1.0`.
+6. Watch the `release` workflow to its end; the release appears under the repo's Releases.
+7. Check what people get: the GitHub release has its six files, and `Formula/corgi.rb` in `hong-yi/homebrew-tap`
+   names the new version. Upgrading corgi on your own machine isn't part of a release.
 
 ## What a tag does
 

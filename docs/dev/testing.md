@@ -18,6 +18,20 @@ installed" and passes. The e2e tests are Unix only (`#![cfg(unix)]`).
 Before committing anything that touches the app, run the whole suite three times and read each result. Commit in a
 separate step after that, never in the same command as the test run.
 
+## In a git worktree
+
+A worktree has no Zig or Ghostty of its own, and its path is usually too long for the tests' sockets (see
+[below](#protocol-integration-tests)). Use the main checkout's, with a short target folder there. Set these in the
+same command that builds or tests, if your shell doesn't keep variables between commands, as an agent's doesn't:
+
+```sh
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+export GHOSTTY_SRC=$main/vendor/ghostty ZIG=$main/.tools/zig/zig CARGO_TARGET_DIR=$main/target/<two or three letters>
+```
+
+Pick letters nobody else uses. Never run two test suites at once in one target folder: the core and e2e tests share
+`tmp/h` there, and empty it under each other.
+
 ## Unit tests
 
 Every pure module tests itself in a `#[cfg(test)] mod tests` in the same file. The main ones:
@@ -120,8 +134,9 @@ the shell the test expects.
 Check for leftovers, and remove only the test's:
 
 - `hc hold`, `hc-launchd` or `target/debug/corgi` processes whose working directory is under `target/tmp/`. Kill
-  only those, never your own sessions.
-- `git worktree list` must show only the main checkout.
+  only those, never your own sessions. With a target folder of your own (a worktree), look under that one, and kill
+  only what is under it: other folders' processes may be someone's running tests.
+- `git worktree list` must show no worktree the tests made (one under a `target/` folder).
 
 ## Speed
 

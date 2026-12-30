@@ -12,6 +12,10 @@ done and what's open.
 - Branch from `main`. Don't commit on `main` directly.
 - `main` moves only by fast-forward merges of finished branches, when the maintainer says so. Rebase your branch
   on `main` first if it has moved; no merge commits.
+- Merge only when every CI check has passed on the exact commit you merge (after a rebase, let them pass again),
+  with `git push origin <branch>:main`. Don't use GitHub's merge button: it makes new commits. A rebased branch of
+  yours goes out with `--force-with-lease`; never force-push `main`.
+- Releases have their own checklist: [docs/dev/release.md](docs/dev/release.md#release-checklist).
 
 ## Commits
 
@@ -39,11 +43,18 @@ One logical change per commit, with a subject in the style the history uses:
    (`cargo test --workspace`), and read each result. The e2e tests drive a real corgi and core, and a flaky one
    shows up only on repeat runs.
 3. Check for leftovers after e2e runs: `hc hold`, `hc-launchd` or `target/debug/corgi` processes whose working
-   directory is under `target/tmp/` (kill only those), and `git worktree list` showing only the main checkout.
+   directory is under `target/tmp/` (kill only those), and worktrees the tests made
+   (`git worktree list`). See [testing.md](docs/dev/testing.md#after-an-e2e-run).
 4. Then commit, as a separate step. Never chain the test run and the commit in one command: twice a commit went
    in red that way (`8ab6f07`, `f74ac77`).
 
 `hc` must be installed for the integration and e2e tests; without it they skip, which proves nothing.
+
+In a git worktree, building and testing need a few variables set, and two suites must never run at once in one
+target folder: see [testing.md](docs/dev/testing.md#in-a-git-worktree).
+
+While working on corgi, leave the corgi, core and config you use yourself alone: don't restart, stop or upgrade
+them, and try things out on a scratch session instead.
 
 ## Code rules
 
@@ -64,6 +75,9 @@ One logical change per commit, with a subject in the style the history uses:
 - New config keys get a default, an entry in `default-config.toml` (a test checks the two match), and validation
   with a message naming the key.
 - Tests never touch the user's core, config or git checkout. See [testing.md](docs/dev/testing.md).
+- How corgi looks and reads follows the [design rules](docs/dev/ui-components.md#design-rules).
+- When designing or reviewing a change, look at what usually breaks one here: a restart of core or corgi, a resize,
+  a workspace on another machine, an older core.
 
 ### File size
 

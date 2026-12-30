@@ -5,6 +5,29 @@ The pieces corgi draws around the panes (tab bar, sidebar, overlays, dialogs, th
 All of it is drawn by `App::draw` (`crates/corgi/src/app/draw.rs`) each frame, from state. The widgets live in
 pure modules that render into a ratatui `Buffer` and return click targets; the app stores those in `App::hits`.
 
+## Design rules
+
+People look at corgi all day with their attention on the panes, so it should be quick to read, calm and predictable.
+
+- Legible text comes before decoration. Parts are told apart by subtle fills and space, not by lines. Nothing is
+  shown twice.
+- There are no fonts, pixels, shadows or gradients: only cells, theme colours, bold, dim, underline, box-drawing
+  characters and empty space.
+- Colours are theme tokens (`theme.rs`), never fixed ones. Contrast is the text's token against its background's,
+  in every built-in theme, light and dark, and with `terminal`, whose colours are the person's own. Colour never
+  carries a meaning alone.
+- Everything works from the keyboard ([input-and-keymaps.md](input-and-keymaps.md)); the mouse is an extra. Focus is
+  always visible.
+- It holds at 80 columns, in the narrow layout, and with long names, wide characters and many items.
+- Check the width of any new symbol: some are one cell wide in one terminal and two in another.
+- Draw a proposal as a text mockup at true width, with the tokens it uses, its states (focused, inactive, empty, too
+  narrow) and its keys.
+- Draw in the pure modules and test by rendering into a `Buffer`, at a wide size and a narrow one
+  ([render tests](#render-tests)). Rendered rows don't show true colours: look at those in a real terminal.
+- Design skills for agents are written for web and mobile: translate what they say to the above, which wins. For
+  `impeccable`, corgi is its "Operate" mode; read its reference files, but don't run its launcher or scripts, and
+  don't add its PRODUCT.md or DESIGN.md here. `frontend-design` is for web pages and pictures, not for the app.
+
 ## Screen areas
 
 `App::areas` returns `Areas { sidebar, bar, bar_row, body, panes }`:
