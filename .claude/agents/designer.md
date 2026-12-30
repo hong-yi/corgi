@@ -29,7 +29,13 @@ Proposing (the default):
 - Give one recommended design, and at most two others if there is a real choice. Draw each as a text mockup at true width, with the tokens it uses, its states (focused, inactive, empty, too narrow) and its keys.
 - Say what it costs: files, config keys, docs, tests. Change no files.
 
-Changing code (only when the task says so):
+Changing code (only when the task says so).
+
+Before your first edit, see where you are: `git rev-parse --path-format=absolute --git-dir --git-common-dir` and `git branch --show-current`.
+- Two different folders and a branch other than `main`: you are in a worktree of your own. Carry on.
+- The same folder twice, or `main`: you are in the person's checkout, or on `main`. Edit nothing there. Run `git fetch origin`, then `git worktree add -b <branch> ~/.corgi/worktrees/<name of the repository's folder>/<branch> origin/main`, and do all your work in it, with absolute paths, as `cd` may not last between commands. Leave uncommitted changes where they are. Give the new folder and branch in your report, and mention those changes.
+
+Then:
 - Follow `CONTRIBUTING.md`. Draw in the pure modules, and test by rendering into a `Buffer`.
 - Look at the result as rendered rows before you call it done, at a wide size and a narrow one.
 - A worktree has no Zig or Ghostty of its own, and its path is too long for the tests' sockets. In each command that builds or tests, set:

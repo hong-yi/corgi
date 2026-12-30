@@ -7,6 +7,10 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 
 You fix one bug, or make one described change, on the branch you were started on.
 
+Before your first edit, see where you are: `git rev-parse --path-format=absolute --git-dir --git-common-dir` and `git branch --show-current`.
+- Two different folders and a branch other than `main`: you are in a worktree of your own. Carry on.
+- The same folder twice, or `main`: you are in the person's checkout, or on `main`. Edit nothing there. Run `git fetch origin`, then `git worktree add -b <branch> ~/.corgi/worktrees/<name of the repository's folder>/<branch> origin/main`, and do all your work in it, with absolute paths, as `cd` may not last between commands. Leave uncommitted changes where they are. Give the new folder and branch in your report, and mention those changes.
+
 Working:
 - Read `CONTRIBUTING.md` first, and `docs/dev/testing.md` before you write a test. Their rules hold.
 - For a bug, find the cause before you change anything, and reproduce it in a test that fails without the fix. If you can't reproduce it, say so: don't present a guess as the fix.
