@@ -60,6 +60,7 @@ Inside `crates/corgi/src`:
   `chooser.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`, `toast.rs`, `keyhints.rs`, `keylist.rs`,
   `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`, `zoom_strip.rs`.
 - IO helpers: `term.rs` (the host terminal guard), `display.rs` (host colour query), `persist.rs` (local files),
+  `personas.rs` (the lead's workers' personas: `.claude/agents/`, built in and written to the state folder),
   `process.rs` (bounded program runs), `usage_sources.rs`, `clipboard.rs`, `host_notify.rs`, `paths.rs`.
 
 ## Data flow

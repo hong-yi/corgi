@@ -139,7 +139,7 @@ fn write_backup(doc: &serde_json::Value, version: u64) {
 /// Write `bytes` to `path` all at once: readers see the old file or the new one, never part.
 /// The temporary file is this write's own (by process and count), so two clients saving the
 /// same file at once can't write into, or rename, each other's half-written one.
-fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);

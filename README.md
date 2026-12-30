@@ -63,7 +63,8 @@ The demos are recorded from corgi itself (`just demos`), each on a scratch core 
 - `C-b W`, worktrees: open, make and remove the repository's git worktrees, each a workspace of its own
   ([Worktrees](docs/user/worktrees.md)).
 - `C-b m` `P`, projects: talk to one lead agent that starts others, checks their work and reports back; they're
-  listed under it, and open in a popup ([Projects](docs/user/projects.md)).
+  listed under it, and open in a popup ([Projects](docs/user/projects.md)). Each works as one of six
+  [personas](#agent-personas), which you can change.
 - `C-b M`, machines: workspaces on other machines that your core reaches over ssh, beside your local ones
   ([Remote machines](docs/user/remote-machines.md)).
 - Popups and custom commands: bind any command to a key, run a program in a popup over everything, or keep a
@@ -106,6 +107,52 @@ C-b d     detach: corgi exits, everything keeps running
 ```
 
 Run `corgi` again to come back. [Your first session](docs/user/first-session.md) walks through it.
+
+## Agent personas
+
+A [lead agent](docs/user/projects.md) (`C-b m` `P`) gives each task to a worker with a persona: a file that says how
+it works, what it must not do, and what it reports. corgi comes with six, for any project:
+
+| Persona | For | Limits |
+|---|---|---|
+| `scout` | Looking something up: the code, a branch, whether something was released | Changes nothing |
+| `fixer` | A bug, with a test, or a change you can describe | Doesn't push |
+| `builder` | A feature or a larger change | Proposes first, builds once you approve; doesn't push |
+| `designer` | How an interface looks, reads and is used: web, mobile or terminal | Proposes first; doesn't push |
+| `reviewer` | A pull request, branch, document or design | Changes and posts nothing |
+| `shipper` | Commit, push, pull request, CI, merge, release, the way your project does it | Only the steps you ask for |
+
+**To change one,** copy its file from [`.claude/agents/`](https://github.com/hong-yi/corgi/tree/main/.claude/agents)
+on GitHub to one of these, with the same file name, and edit it:
+
+- `.claude/agents/` in your project, for that project. Commit it, so that workers in their own git worktree have it.
+- `~/.claude/agents/`, for all your projects.
+
+The project's wins over yours, and both win over corgi's. Yours replaces corgi's completely: nothing is merged, and
+it no longer gets corgi's updates. Delete it to go back. Don't edit corgi's own copy, in
+`~/.local/state/corgi/personas`: corgi writes it again.
+
+For example, a reviewer for one project, as `.claude/agents/reviewer.md`:
+
+```markdown
+---
+name: reviewer
+description: Reviews a change to the shop and gives a verdict. Changes nothing.
+tools: Read, Grep, Glob, Bash
+---
+
+You review one change. Don't edit, comment, approve, merge or push.
+
+- Read the whole diff, the code around it, and `docs/security.md`.
+- Anything that touches payments needs a person's look.
+
+End with your verdict (approve, request changes, or needs a person's look), each problem with its
+`file:line`, and what you couldn't check.
+```
+
+**With Codex** the same files and the same order hold. Codex can't load them itself, so its worker is told to read
+the file first and work as it says. The settings between the `---` lines (`model`, `tools`) don't apply there, so the
+limits are instructions only.
 
 ## Coming from tmux or herdr
 

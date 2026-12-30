@@ -30,6 +30,7 @@ mod pane;
 mod pane_title;
 mod paths;
 mod persist;
+mod personas;
 mod process;
 mod sidebar;
 mod status;

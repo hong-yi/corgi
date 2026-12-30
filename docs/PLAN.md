@@ -398,6 +398,8 @@ layouts.
 - [x] Peek: a worker opens in a popup; `C-b x` hides it and leaves it running.
   - [ ] An option to keep it as a window.
 - [x] Project mode (`lead.rs`): `dialog new-project`, or a lead in the Program select, starts Claude Code or Codex with a brief to split work among workers. Workers are started with `--no-notify` and waited for with `hc wait` in the background: `hc send` types into the lead's input box, and joined a half-typed message there and submitted it (Claude Code 2.1.358, hc 0.1.19, 2026-12-28). Quitting the lead leaves a shell, so its workers go on.
+  - [x] Personas for the workers (`personas.rs`): this repository's `.claude/agents/`, built in, written to the state folder as a Claude Code plugin when a lead starts here, and given with `--plugin-dir` and `--agent`. A project's own win, then `~/.claude/agents/` (Claude Code 2.1.358). Codex can't load them: its worker's task starts with the three paths to look for (codex 0.180.0).
+  - [ ] Personas for a lead on another machine: the folder is written on this one only.
   - [ ] Your own brief, and the number of workers, from the config.
   - [ ] Help merging workers' branches and removing their worktrees.
 

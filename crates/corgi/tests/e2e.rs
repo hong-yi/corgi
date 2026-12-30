@@ -2536,13 +2536,10 @@ fn a_worker_is_listed_peeked_at_and_ends_with_its_lead() {
     }
 }
 
-/// A project: a workspace whose agent is told to lead others. Quitting it leaves a shell, so
-/// what it started goes on.
-#[test]
-fn a_new_project_starts_a_lead_agent() {
-    let Some(core) = Core::start("ld") else { return };
-    // Stand-ins for the real agents: one that says it's an agent and what it was told, and a
-    // second on the PATH so that what's offered doesn't depend on the machine.
+/// Stand-ins for the real agents: one that says it's an agent, what it was told and which of
+/// corgi's personas it can read, and a second on the PATH so that what's offered doesn't depend
+/// on the machine. Returns the PATH that has them.
+fn fake_agents(core: &Core) -> String {
     let bin = core.dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["claude", "codex"] {
@@ -2551,14 +2548,24 @@ fn a_new_project_starts_a_lead_agent() {
             &f,
             format!(
                 "#!/bin/sh\nprintf '\\033]7501;state=working:app=fake-{name}\\033\\\\'\n\
-                 echo \"told $(printf '%s' \"$2\" | head -c 23)\"\nread x\n\
+                 echo \"told $(printf '%s' \"$2\" | head -c 23)\"\n\
+                 [ \"$3\" = --plugin-dir ] && [ -f \"$4/.claude-plugin/plugin.json\" ] || set -- '' '' '' /nowhere\n\
+                 echo \"personas: $(ls \"$4/agents\" 2>/dev/null | wc -l | tr -d ' ')\"\nread x\n\
                  printf '\\033]7501;state=clear\\033\\\\'\n"
             ),
         )
         .unwrap();
         std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
+}
+
+/// A project: a workspace whose agent is told to lead others. Quitting it leaves a shell, so
+/// what it started goes on.
+#[test]
+fn a_new_project_starts_a_lead_agent() {
+    let Some(core) = Core::start("ld") else { return };
+    let path = fake_agents(&core);
     core.config("[sidebar]\nagents_show = \"all\"\n");
     let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
     h.wait_for("Workspaces", 10);
@@ -2571,6 +2578,8 @@ fn a_new_project_starts_a_lead_agent() {
     std::thread::sleep(Duration::from_millis(250));
     h.typ("\r");
     h.wait_for("told You are the lead agent", 10);
+    // It's given the personas for its workers, in corgi's own folder.
+    h.wait_for("personas: 6", 10);
     // It's in front in its terminal, not the shell that started it: listed as an agent.
     h.wait_for(" L  fake-claude", 10);
     h.wait_for(" L  0:", 10);
@@ -2586,6 +2595,30 @@ fn a_new_project_starts_a_lead_agent() {
     h.typ("echo back-$((40+2))\r");
     h.wait_for("back-42", 10);
     assert_eq!(live(&core).len(), 3);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
+/// corgi's folder for the personas can't be written: the lead starts without them, and corgi says so.
+#[test]
+fn a_lead_starts_when_the_personas_cant_be_written() {
+    let Some(core) = Core::start("lp") else { return };
+    let path = fake_agents(&core);
+    std::fs::create_dir_all(core.dir.join("s/corgi")).unwrap();
+    std::fs::write(core.dir.join("s/corgi/personas"), "in the way").unwrap();
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
+    h.wait_for("NORMAL", 10);
+    h.wait_for("$", 10);
+    h.typ("\x02:");
+    std::thread::sleep(Duration::from_millis(250));
+    h.typ("dialog new-project\r");
+    h.wait_for("claude, leading other agents", 10);
+    std::thread::sleep(Duration::from_millis(250));
+    h.typ("\r");
+    h.wait_for("the lead starts without personas", 10);
+    h.wait_for("told You are the lead agent", 10);
+    h.wait_for("personas: 0", 10);
     h.typ("\x02d");
     assert_eq!(h.wait_exit(5), 0);
 }

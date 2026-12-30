@@ -34,14 +34,39 @@ Nothing is posted, approved or merged until you say so ("approve docs#7"). Revie
 
 When you've been away, ask "where are we?" for the same table.
 
+## The workers' personas
+
+Each worker takes on a persona, a file that says how it works and what it reports:
+
+| Persona | The lead gives it |
+|---|---|
+| `scout` | A question that takes more than a quick look |
+| `fixer` | A bug, or a change that's well described |
+| `builder` | A feature or a larger change. It proposes first; the lead shows you the proposal, and it builds once you approve. |
+| `designer` | How something looks, reads or is used. It proposes first too. |
+| `reviewer` | A pull request, branch, document or design |
+| `shipper` | Commit, push, pull request, CI, merge, release: only the steps you asked for |
+
+They follow your project's own rules (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, its docs) for commits, tests, merging and releasing. If the shipper can't find how your project merges or releases, it stops and asks.
+
+Yours win over corgi's: a file of the same name in the project's `.claude/agents/`, or in `~/.claude/agents/`. Files with other names there can be used as well. See [the README](../../README.md#agent-personas) for how to change one.
+
+corgi writes its own copy to its [state folder](files-and-paths.md) when it starts a lead, and starts Claude Code with that folder as a plugin, for that session only: nothing is installed. A lead has no personas from corgi when:
+
+- it's on another machine: corgi's copy is on this one;
+- the folder can't be written: corgi says so, and starts the lead;
+- it was started by an older corgi.
+
+The lead then writes such rules into each task instead.
+
 ## The workers' model and effort
 
 The lead chooses these for each task, and says what it chose:
 
 | | What it chooses |
 |---|---|
-| Effort | Low for mechanical work, medium for ordinary changes, high for reviews, hard bugs and anything where a mistake is costly. Never above high. |
-| Model | Your default for that agent. A `claude` lead may use `sonnet` for low-effort work. It asks before using a stronger model than your default. |
+| Effort | High for the fixer, builder, designer and reviewer, medium for the shipper, low for the scout. Without a persona: low for mechanical work, medium for ordinary changes, high where a mistake is costly. Never above high. |
+| Model | Your default for that agent. With `claude`, the scout runs on `sonnet`, and the lead may use it for other low-effort work. It asks before using a stronger model than your default. |
 
 What you say comes first, for one task, a kind of task, or all of them:
 
@@ -55,7 +80,8 @@ This is for the workers. Change the lead's own as in any session, with `/model` 
 
 corgi starts the agent with a brief: as an addition to Claude Code's system prompt, or as Codex's first message. In short:
 
-- Do small things itself. Use workers for work that splits into independent parts, at most 4 at once.
+- Do what takes a few seconds itself. Give anything longer to a worker, or run it in the background, so that you can always type to it. At most 4 workers at once.
+- Give each worker a [persona](#the-workers-personas).
 - Give each worker that edits code its own git worktree and branch, under `worktrees.directory` ([configuration](configuration.md)). A worktree has only what's committed.
 - Check a worker's work (the diff, the tests) before reporting it.
 - Report each task as what you asked, what came of it, and what you should do now.

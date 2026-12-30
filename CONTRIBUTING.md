@@ -86,6 +86,17 @@ Keep source files under about 32 KB (`docs/PLAN.md` §2). When a module grows pa
 `usage_sources.rs`, `corgi-vt/src/lib.rs`, `config.rs`, `app/actions.rs`, `app/dialogs.rs`): split before adding
 much to them. The e2e test file is exempt.
 
+## Agent personas
+
+The files in `.claude/agents/` are used twice: by agents working on this repository, and by every lead agent corgi
+starts, for everyone, as they're built into it (`crates/corgi/src/personas.rs`). So:
+
+- Keep them right for any project, language and git host. What holds only for corgi goes in this file or
+  `docs/dev/`, where they look for it.
+- Keep them short: they're loaded at every start.
+- A new one also goes in `personas.rs`, in the brief (`lead.rs`) and in the README's table. A change to one is a
+  change for users: add it to the changelog.
+
 ## Docs
 
 - Update `docs/PLAN.md` when a task is done or moves.

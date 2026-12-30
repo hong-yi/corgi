@@ -161,10 +161,11 @@ fn machines(list: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// What the program select's value starts: nothing (the shell), a template, a command line,
-/// or a lead agent (told to put its workers' worktrees under `worktrees`).
-fn run_of(value: &str, worktrees: &str) -> Option<Run> {
+/// or a lead agent (told to put its workers' worktrees under `worktrees`, and given the folder
+/// that has their personas).
+fn run_of(value: &str, worktrees: &str, personas: Option<&str>) -> Option<Run> {
     if let Some(a) = value.strip_prefix("l:") {
-        Some(Run::Line(crate::lead::line(a, worktrees)))
+        Some(Run::Line(crate::lead::line(a, worktrees, personas)))
     } else if let Some(t) = value.strip_prefix("t:") {
         Some(Run::Template(t.to_string()))
     } else {
@@ -465,11 +466,40 @@ impl App {
         }
     }
 
+    /// What the New Workspace or New Window form makes is on another machine.
+    fn elsewhere(&self, f: &Form) -> bool {
+        let ws = Some(f.value("workspace"))
+            .filter(|w| !w.is_empty())
+            .or_else(|| self.active().map(|(ws, _)| ws));
+        match f.get("machine") {
+            Some(_) => !f.value("machine").is_empty(),
+            None => ws.is_some_and(|ws| self.doc.workspace(&ws).is_some_and(|s| s.machine.is_some())),
+        }
+    }
+
+    /// The folder with the personas for a lead here, brought up to date. `None` if it can't be
+    /// written: the lead starts all the same, and works without them.
+    fn personas(&mut self) -> Option<String> {
+        let dir = crate::personas::dir();
+        if let Err(e) = crate::personas::write(&dir) {
+            tracing::warn!("personas in {}: {e}", dir.display());
+            self.notify(format!("the lead starts without personas: {}: {e}", dir.display()));
+            return None;
+        }
+        dir.to_str().map(str::to_string)
+    }
+
     /// Ok(true): done, the dialog goes; Ok(false): it stays, waiting (`busy`).
     fn submit(&mut self, d: &mut Dialog) -> Result<bool, String> {
         let f = &d.form;
         let name = Some(f.value("name").trim().to_string()).filter(|n| !n.is_empty());
-        let run = run_of(&f.value("program"), &self.config.worktrees.directory);
+        let program = f.value("program");
+        let personas = if program.starts_with("l:") && !self.elsewhere(f) {
+            self.personas()
+        } else {
+            None
+        };
+        let run = run_of(&program, &self.config.worktrees.directory, personas.as_deref());
         match &d.does {
             Does::RenameWorkspace { ws } => {
                 if let Some(s) = self.doc.workspace_mut(ws) {
@@ -894,10 +924,10 @@ mod tests {
         let p = programs(&[("review".into(), "review a PR".into())]);
         assert_eq!(p[0], ("".into(), "shell".into()));
         assert_eq!(p[1], ("t:review".into(), "template: review (review a PR)".into()));
-        assert_eq!(run_of(&p[1].0, ""), Some(Run::Template("review".into())));
-        assert_eq!(run_of("c:claude", ""), Some(Run::Line("claude".into())));
-        assert!(matches!(run_of("l:claude", "~/t"), Some(Run::Line(l)) if l.contains("~/t/<repository>")));
-        assert_eq!(run_of("", ""), None);
+        assert_eq!(run_of(&p[1].0, "", None), Some(Run::Template("review".into())));
+        assert_eq!(run_of("c:claude", "", None), Some(Run::Line("claude".into())));
+        assert!(matches!(run_of("l:claude", "~/t", None), Some(Run::Line(l)) if l.contains("~/t/<repository>")));
+        assert_eq!(run_of("", "", None), None);
         let m = machines(&[
             ("rohan".into(), "connected".into()),
             ("box".into(), "unreachable".into()),
