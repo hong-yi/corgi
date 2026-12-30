@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-30
+
 ### Added
 
 - Projects: a lead agent's workers take on personas that come with corgi: scout, fixer, builder, designer, reviewer and shipper. Each has its own rules and limits, and follows your project's rules for commits, tests, merging and releasing. The builder and the designer propose first, and change nothing until you approve. Change one with a file of the same name in the project's `.claude/agents/`, or in `~/.claude/agents/` for all your projects. Leads on another machine work without them. See [agent personas](README.md#agent-personas).
