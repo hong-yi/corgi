@@ -36,6 +36,8 @@ def reason(detail):
     # Never interpolate a report, a provider error or unexpected application output.
     for word, message in (
         ("not found", "CLI unavailable"),
+        ("untrusted", "untrusted CLI installation"),
+        ("native claude installation", "check native Claude installation on macOS"),
         ("invalid", "invalid or incomplete result"),
         ("unsupported", "unsupported CLI version"),
         ("requires macos", "local login requires macOS"),
@@ -50,20 +52,17 @@ def reason(detail):
 
 
 class Matrix(Core):
-    def __init__(self, root, binary, hc, live):
+    def __init__(self, root, binary, hc, live, providers=PROVIDERS):
         super().__init__(root, binary, hc)
         self.live = live
+        self.providers = providers
         self.bin = root / "bin"
-        if live:
-            # Only the adapter may locate the default local login.
-            self.env["HOME"] = str(Path.home())
-        else:
-            self.bin.mkdir(mode=0o700)
-            for name in PROVIDERS:
-                path = self.bin / name
-                shutil.copyfile(fixture.__file__, path)
-                path.chmod(0o700)
-            self.env["PATH"] = str(self.bin)
+        self.bin.mkdir(mode=0o700)
+        for name in PROVIDERS:
+            path = self.bin / name
+            shutil.copyfile(fixture.__file__, path)
+            path.chmod(0o700)
+        self.env["PATH"] = str(self.bin)
 
     def run(self, *args, body=""):
         # Core.run normally includes the command's raw diagnostic on error.
@@ -79,15 +78,35 @@ class Matrix(Core):
               f"{command} rejected")
         return reply
 
+    def discover(self):
+        return {e["provider"]: e for e in self.task("providers")["providers"]}
+
     def probes(self):
-        entries = {e["provider"]: e for e in self.task("providers")["providers"]}
-        failures = []
+        # Identify the copied build before exposing even the live search path.
+        entries = self.discover()
         for name in PROVIDERS:
-            if not self.live:
-                marker = self.bin / (name + ".probe")
+            marker = self.bin / (name + ".probe")
+            if self.live:
+                check(not marker.exists() and entries[name]["available"] is False,
+                      "--live requires a production build without fixture-providers")
+            else:
                 check(marker.is_file(), f"{name} fixture probe missing, refusing dispatch")
                 marker.unlink()
-            if not entries[name]["available"]:
+
+        if self.live:
+            # Production rejects the first match under /tmp without executing it.
+            # Mask skipped CLIs even for discovery. A fixture build also rejects
+            # a multi-directory PATH, even if a fixture failed to write its marker.
+            for name in self.providers:
+                (self.bin / name).unlink()
+            self.env["PATH"] = os.pathsep.join((str(self.bin), os.environ["PATH"]))
+            self.env["HOME"] = str(Path.home())
+            entries = self.discover()
+            check(not any(self.bin.glob("*.probe")), "unexpected fixture probe in live mode")
+
+        failures = []
+        for name in self.providers:
+            if entries[name]["available"] is not True:
                 failures.append(f"{name} {reason(entries[name].get('error'))}")
         check(not failures, ", ".join(failures))
 
@@ -170,8 +189,8 @@ class Matrix(Core):
         return tasks
 
     def pairs(self):
-        for lead in PROVIDERS:
-            for worker in PROVIDERS:
+        for lead in self.providers:
+            for worker in self.providers:
                 print(f"{lead} -> {worker}", flush=True)
                 receipt = self.submit(f"{lead}-{worker}", worker, lead,
                                       LIVE_REQUEST if self.live else fixture.REQUEST)
@@ -267,8 +286,16 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--live", action="store_true",
                         help="use installed CLI logins for synthetic turns (may cost money)")
+    parser.add_argument("--providers", metavar="LIST",
+                        help="only with --live, select both roles by comma-separated name (default codex,claude,pi)")
     args = parser.parse_args()
     check(not (args.live and ("CI" in os.environ or "GITHUB_ACTIONS" in os.environ)), "live mode disabled in CI")
+    providers = PROVIDERS
+    if args.providers is not None:
+        check(args.live, "--providers requires --live")
+        providers = args.providers.split(",")
+        check(all(name in PROVIDERS for name in providers) and len(set(providers)) == len(providers),
+              "expected distinct comma-separated names from codex,claude,pi")
     binary = args.binary.resolve()
     check(binary.is_file() and os.access(binary, os.X_OK), "expected executable --binary")
     hc = shutil.which("hc")
@@ -276,9 +303,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mx", dir="/tmp") as tmp:
         root = Path(tmp).resolve()
         # A concurrent cargo build must not swap in a different binary after probes.
-        if not args.live:
-            binary = shutil.copy(binary, root / "corgi")
-        core = Matrix(root, Path(binary), Path(hc).absolute(), args.live)
+        binary = shutil.copy(binary, root / "corgi")
+        core = Matrix(root, Path(binary), Path(hc).absolute(), args.live, providers)
         try:
             signal.alarm(1200 if args.live else 120)
             core.probes()
@@ -299,7 +325,9 @@ def main():
         finally:
             signal.alarm(0)
             core.stop()
-    print("PASS", "live" if args.live else "offline", "9/9 pairs")
+    count = len(providers) ** 2
+    scope = f"subset ({','.join(providers)})" if len(providers) < len(PROVIDERS) else "pairs"
+    print("PASS", "live" if args.live else "offline", f"{count}/{count} {scope}")
 
 
 def interrupted(signum, frame):

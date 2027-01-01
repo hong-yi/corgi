@@ -4,7 +4,7 @@ Versioning, the changelog, bumping the minimum core version, and what a release 
 
 ## Where versions live
 
-- corgi's version is the workspace's: `version = "0.1.0"` in the root `Cargo.toml`, shared by all three crates
+- corgi's version is the workspace's: `version` under `[workspace.package]` in the root `Cargo.toml`, shared by the workspace crates
   (`version.workspace = true`). Every crate is `publish = false`; nothing goes to crates.io.
 - `corgi --version` prints it (clap's `version`). corgi also passes it to the terminals it starts as
   `TERM_PROGRAM_VERSION` (`App::spawn`), with `TERM_PROGRAM=corgi`.
@@ -69,6 +69,7 @@ The refusal message for an old core tells people to run `hc update` (`check` in 
 ## Release checklist
 
 1. `just check` passes, and the whole suite has passed three times on the release commit.
+   Check the [offline dispatch matrix](dispatch-matrix.md#offline-gate) on macOS and Linux. Ship only default-feature builds without `fixture-providers`. Record which native macOS CLI versions actually completed turns separately from fixture results. Review [migration and rollback limits](../user/install.md#managed-project-upgrades).
    Run the [footprint checkpoint](footprint.md) separately with `just footprint --baseline /path/to/previous/corgi`
    for the same platform. Investigate warnings and record the comparison before tagging.
 2. No leftover test processes or git worktrees (see [testing.md](testing.md#after-an-e2e-run)).

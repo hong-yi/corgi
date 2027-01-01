@@ -180,6 +180,8 @@ The "Hint" column is the key-hints dialog's group and label. A dash means the ke
 | `PageUp` | `copy-mode -u` | | - (no line) |
 | `N` | `dialog new-workspace` | | Workspaces: `N` new workspace… |
 | `W` | `choose-worktree` | | Workspaces: `W` worktrees |
+| `i` | `project-compose` | | Workspaces: [managed draft](projects.md#compose-and-read) |
+| `I` | `project-inbox` | | Workspaces: managed inbox |
 | `M` | `choose-machine` | | Workspaces: `M` machines |
 | `$` | `rename-workspace` | | Workspaces: `$` rename workspace |
 | `(` | `switch-client -p` | | Workspaces: `( )` prev / next workspace |
@@ -257,6 +259,8 @@ Empty.
 | `C-v` | `paste-image` | | Panes: `C-v` paste clipboard image |
 | `r` | `switch-client -T resize` | | Panes: `r` resize mode |
 | `N` | `dialog new-workspace` | | Workspaces: `N` new workspace… |
+| `i` | `project-compose` | | Workspaces: [managed draft](projects.md#compose-and-read) |
+| `I` | `project-inbox` | | Workspaces: managed inbox |
 | `M` | `choose-machine` | | Workspaces: `M` machines |
 | `W` | `rename-workspace` | | Workspaces: `W` rename workspace |
 | `D` | `kill-workspace` | | Workspaces: `D` close workspace |

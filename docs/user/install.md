@@ -103,6 +103,14 @@ The bootstrap step only downloads something when the pins in `scripts/pins.env` 
 
 Restart corgi to use the new build. Your terminals live in core, so they keep running while you do this: detach with `C-b d`, then start `corgi` again.
 
+## Managed project upgrades
+
+No provider installation is required for ordinary use or [fake projects](projects.md#managed-projects). For real assistance see [macOS login and CLI versions](projects.md#real-providers-on-macos).
+
+Before replacing a build that uses managed projects, finish or cancel queued work and confirm termination. Check outstanding worktree leases. Detaching leaves the supervisor and runners alive. With writers stopped, keep a private, consistent backup of the [state folder](files-and-paths.md), including SQLite side files and drafts. Keep the prior binary too.
+
+After updating, reconnect to the same core and check `corgi task health` and `corgi task list --project ID`. If the supervisor version mismatches, retire the idle old supervisor before reconnecting with the new build. Opening a supported older task database migrates it to schema 3. There is no downgrade command. An older binary alone cannot restore prior state. Restoring a consistent pre-upgrade backup loses later records and cannot undo provider calls, costs or Git changes. Reconcile outstanding work and Git leases before restoring.
+
 ## Check the install
 
 `corgi --version` prints corgi's own version:

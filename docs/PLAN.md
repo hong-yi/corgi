@@ -61,7 +61,8 @@ crates/
   corgi/     binary: config, model, layout, input, ui, modals, usage, persistence.
   corgi-tasks/       managed project commands, replies, events and store interface.
   corgi-store/       SQLite intake, attempt transitions and reservations.
-  corgi-supervisor/  local Unix IPC, dispatch, recovery and fake runners.
+  corgi-supervisor/  local Unix IPC, dispatch, recovery and attempt runners.
+  corgi-adapters/    provider installation checks and one-shot text turns.
 ```
 
 Code rules, adopted from herdr-core:
@@ -401,18 +402,20 @@ layouts.
 - [x] Peek: a worker opens in a popup; `C-b x` hides it and leaves it running.
   - [ ] An option to keep it as a window.
 - [x] Project mode (`lead.rs`): `dialog new-project`, or a lead in the Program select, starts Claude Code or Codex with a brief to split work among workers. Workers are started with `--no-notify` and waited for with `hc wait` in the background: `hc send` types into the lead's input box, and joined a half-typed message there and submitted it (Claude Code 2.1.358, hc 0.1.19, 2026-12-28). Quitting the lead leaves a shell, so its workers go on.
-  - [x] Starting either local lead automatically generates both the Claude Code plugin and `personas/codex/agents/<name>.toml` in the state folder from the Markdown embedded in `personas.rs`. Claude Code uses `--plugin-dir` and `--agent`. Project Markdown wins, then `~/.claude/agents/`, then the plugin.
+  - [x] Starting either local lead automatically generates both the Claude Code plugin and `personas/codex/agents/<name>.toml` in the state folder from the Markdown embedded in `personas.rs`. Ordinary Claude workers use `--plugin-dir` and `--agent`. [Review guidance](user/projects.md#trusted-reviews) is selected by the lead for both providers. Project Markdown wins, then `~/.claude/agents/`, then the plugin.
   - [x] Codex leads with or without personas delegate every work request, even a tiny edit, to visible `hc` workers only. They run up to four independent tasks in parallel and verify results before starting dependent tasks. The lead coordinates, reviews and answers quick questions and status requests. Workers start no agents.
-  - [x] Codex `hc` workers read the first [matching persona](user/projects.md#the-workers-personas) from the project, the user or corgi's generated TOML. TOML wins over Markdown at each level. Workers follow `developer_instructions` or the Markdown body without loading native subagent settings.
+  - [x] Non-review Codex `hc` workers read the first [matching persona](user/projects.md#the-workers-personas) from the project, the user or corgi's generated TOML. TOML wins over Markdown at each level. Workers follow `developer_instructions` or the Markdown body without loading native subagent settings.
   - [ ] Personas for a lead on another machine: the folder is written on this one only.
   - [ ] Your own brief, and the number of workers, from the config.
   - [ ] Help merging workers' branches and removing their worktrees.
 
-- [x] [Managed projects](user/projects.md#managed-projects), Phase 1. Local Unix only, off by default, fake jobs only.
+- [x] [Managed projects](user/projects.md#managed-projects) on local Unix, opt-in, fake by default.
   - [x] `corgi task`, `C-b i` (composer) and `C-b I` (inbox) share a supervisor that checks core identity. SQLite saves each request and event together. Retries with the same caller, key and payload return one receipt.
-  - [x] One lead and four direct workers per project, 64 pending requests, 16 KiB each. One managed core per state directory with ten outstanding attempts. Ambiguous launches keep their slots until reconciled.
+  - [x] One lead and four worker slots per project, 64 pending requests, 16 KiB each. One managed core per state directory with ten outstanding attempts. Ambiguous launches keep their slots until reconciled.
   - [x] Isolated PTYs cover saturation, draft and cursor recovery, explicit approval, unread reports, two clients, core and supervisor restarts and input isolation.
-  - [ ] Later work includes host-wide capacity, scoped real providers, task dependencies, worktree leases and verification of results.
+  - [x] Explicit macOS text dispatch, one level of planning, paged history and approved report handoffs including evidence-only verification. See [provider limits](user/projects.md#real-providers-on-macos).
+  - [x] [Approved single-file patches](user/worktrees.md#managed-worker-patches) in leased local worktrees. Review and testing remain manual.
+  - [ ] Host-wide capacity and general task dependencies.
 
 ### M9: Hardening and release
 

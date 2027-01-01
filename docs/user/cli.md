@@ -28,6 +28,7 @@ The options go before the subcommand: `corgi --session work doctor`, not `corgi 
 | `claude-statusline [CMD]...` | Claude Code's status line, keeping its rate limits for corgi. |
 | `codex-hook` | A Codex hook that shows Codex's questions in "Needs you". |
 | `migrate` | Make a corgi config from the herdr TUI's. |
+| `task <COMMAND>` | [Managed projects and JSON replies](projects.md#use-the-cli). `submit` is fake. `dispatch` authorizes real provider calls. |
 | `help [COMMAND]` | Help for corgi or a subcommand. |
 
 ### corgi attach
@@ -117,6 +118,7 @@ Not yet: `corgi cmd`, `corgi list` and `corgi plugin` (they come with plugins), 
 | `CLAUDE_CONFIG_DIR` | Claude Code's folder; the `claude` segment reads `<it>/projects`. Default `~/.claude`. |
 | `CODEX_HOME` | Codex's folder; the `codex` segment reads `<it>/sessions`. Default `~/.codex`. |
 | `XDG_CONFIG_HOME` | Config folder base. Default `~/.config`. |
+| `CORGI_DRAFT_CLIENT` | Stable client slot for [managed drafts](projects.md#compose-and-read). |
 | `XDG_STATE_HOME` | State folder base (logs, backups, views). Default `~/.local/state`. |
 | `APPDATA`, `LOCALAPPDATA`, `USERPROFILE` | Windows: config folder, state folder, home. |
 | `HOME` | Your home folder. |
@@ -141,6 +143,7 @@ Not yet: `corgi cmd`, `corgi list` and `corgi plugin` (they come with plugins), 
 | `0` | You detached (`C-b d`), or every program ended (corgi prints `[exited]`). `--default-config`, `--help`, `--version`. `migrate` that wrote or printed a config. `doctor` with no problems. |
 | `1` | corgi couldn't start: no core (`hc` not found, core too old, can't connect), a broken config, a terminal `attach` can't find, or a refused nested start. It prints `corgi: <reason>` and the log's path. Also `doctor` finding a problem, and `migrate` failing (it won't replace a config without `--force`, can't read herdr's). |
 | `2` | A command-line mistake (an unknown option or subcommand). |
+| `task` | JSON on stdout. 0 for a successful command, 1 for failure, 2 for invalid arguments. Check task completion separately. |
 | `128 + n` | corgi was stopped by signal `n` (`143` for SIGTERM, `129` for SIGHUP); it puts your terminal back first. |
 | `claude-statusline` | Your command's exit code; `127` if it can't be started; `1` if it was killed; `0` with no command. |
 

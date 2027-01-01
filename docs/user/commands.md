@@ -350,6 +350,10 @@ Sends the prefix key to the focused pane.
 
 `choose-worktree` (alias `worktrees`): the current workspace's repository's git worktrees. See [worktrees](worktrees.md).
 
+### project-compose and project-inbox
+
+Open the local [managed composer or inbox](projects.md#compose-and-read) for this workspace. Both commands take no arguments. The composer starts in fake mode for new drafts.
+
 ### choose-machine
 
 `choose-machine` (alias `machines`): other machines and their lines. See [remote machines](remote-machines.md).

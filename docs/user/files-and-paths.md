@@ -21,6 +21,9 @@ An empty `XDG_*` variable counts as unset. macOS uses the same paths as Linux (n
 | `view-<session>.json` | State folder | This client's view, per core session: the workspace you're looking at, which tree rows are folded, and the sidebar width you set. |
 | `backups/<ms>-v<version>.json` | State folder | The last 20 layout documents corgi saved, newest last (`<ms>` is the time in milliseconds). |
 | `claude-usage.json` | State folder | Claude Code's rate limits, saved by `corgi claude-statusline`. |
+| `project-drafts/` | State folder | Per-client drafts, cursor, pending sends and recent composer history. |
+| `tasks/<core-id>/tasks.db` | State folder | [Managed history](projects.md#history-and-recovery), including text and reports. Private runner evidence lives under the same core directory. |
+| `tasks/corgi-worktree-<token>` | State folder | [Approved worker patch](worktrees.md#managed-worker-patches). Lease records live in the common Git directory under `corgi-worktrees-v1/`. |
 | `personas/.claude-plugin/plugin.json`, `personas/agents/*.md` | State folder | The Claude Code plugin and its Markdown personas. |
 | `personas/codex/agents/*.toml` | State folder | The same personas in Codex format. A Codex `hc` worker reads only `developer_instructions`. |
 | `<address>-<attach>.bin` | The `CORGI_RECORD` folder | With `CORGI_RECORD` set: every byte each pane received. |

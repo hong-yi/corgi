@@ -103,6 +103,24 @@ The New Workspace dialog makes a worktree's branch with random words, `worktree/
 - The worktree's folder stays where it is: moving it would pull the folder out from under the programs in its panes.
 - The offer comes once per workspace while corgi runs. `[worktrees] offer_branch_rename = false` turns it off.
 
+## Managed worker patches
+
+`corgi task worktree` is a separate, local CLI step after [real assistance](projects.md#real-providers-on-macos). The provider gets no Git access. Supply any necessary file excerpts yourself only if safe to share. Ask a worker to return just an ASCII unified diff with `--- a/file`, `+++ b/file` and complete hunks, without fences or commentary.
+
+Use a successful direct or child worker task within the first 64 history pages. Only one tracked UTF-8 text file up to 1 MiB can change. The report must fit 4 KiB. Use simple filenames without spaces, hidden components or leading dashes. The pinned tree must contain only regular files totaling at most 256 MiB. Symlinks, submodules, sparse checkouts, checkout filters and some Git configurations are unsupported.
+
+From the registered, trusted top-level checkout, check the repository and its Git administration first. Use the canonical root and full lowercase commit you reviewed. Keep corgi state outside any checkout. Replace the example IDs.
+
+```sh
+root=$(pwd -P)
+base=$(git rev-parse HEAD)
+corgi task worktree --project 1 --task 4 --trust-root "$root" --expected-head "$base" --preview
+```
+
+Read the exact report, base, branch and destination. Preview creates no checkout and does not guarantee the patch will apply. **Only to authorize that patch**, repeat the command replacing `--preview` with `--approve-report TOKEN` using the returned token. Keep the original root and base. corgi rechecks HEAD, reserves the task in the shared Git directory and applies the patch in a new locked worktree under the state folder's `tasks/`. Uncommitted changes from your original checkout stay there.
+
+Inspect the new diff and test it yourself before integrating. There is no automatic commit, merge, push or rollback. To end the lease repeat with `--release TOKEN` in place of approval. This unlocks and retains the branch and files. Manage cleanup separately with Git. A failed or interrupted operation can leave a reservation or partial checkout. Inspect both before release. Unlocking in Git alone leaves corgi's reservation in place.
+
 ## Related
 
 - [workspaces-and-windows.md](workspaces-and-windows.md): the New Workspace dialog

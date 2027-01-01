@@ -44,7 +44,11 @@ survives corgi and is shared by every corgi on that core.
 |---|---|---|
 | `hc-proto` | `crates/hc-proto` | The core client: framing (`wire.rs`), connection, calls, attach and event streams (`client.rs`), the pure events reducer (`events.rs`), record types (`types.rs`), the hello gate (`lib.rs::check`). No UI dependencies. See [protocol.md](protocol.md). |
 | `corgi-vt` | `crates/corgi-vt` | One terminal emulator per pane: libghostty-vt built with Zig and bound with bindgen. Bytes in, `Frame` of cells out; key, mouse and paste encoders. See [terminal-emulation.md](terminal-emulation.md). |
-| `corgi` | `crates/corgi` | The binary: config, model, layout, keys, commands, drawing, dialogs, usage, persistence. |
+| `corgi-tasks` | `crates/corgi-tasks` | Managed commands, replies, limits and store interface. |
+| `corgi-store` | `crates/corgi-store` | SQLite transactions, reservations, reports, handoffs and history. |
+| `corgi-supervisor` | `crates/corgi-supervisor` | Local IPC, scheduling, independent runners and recovery. |
+| `corgi-adapters` | `crates/corgi-adapters` | Explicit CLI probes, login restrictions and validated text turns. |
+| `corgi-tui` | `crates/corgi` | The binary: config, model, layout, keys, commands, drawing, dialogs, usage, persistence. |
 
 Inside `crates/corgi/src`:
 
@@ -63,6 +67,12 @@ Inside `crates/corgi/src`:
 - IO helpers: `term.rs` (the host terminal guard), `display.rs` (host colour query), `persist.rs` (local files),
   `personas.rs` (the lead's workers' personas: `.claude/agents/`, built in and written to the state folder),
   `process.rs` (bounded program runs), `usage_sources.rs`, `clipboard.rs`, `host_notify.rs`, `paths.rs`.
+
+## Managed projects
+
+Ordinary startup bypasses managed dispatch. Interactive leads receive a [brief](../user/projects.md#what-the-lead-is-told) and use regular agent permissions. Separately, `app/managed.rs` and `task.rs` connect to a [local supervisor](../../crates/corgi-supervisor/README.md) over versioned Unix IPC. The TUI saves drafts locally. The supervisor checks core identity, owns the store and records launch intent before asking core to start a labelled runner. Recovery matches the launch identity, terminal exit and private receipt. Uncertain attempts retain their slots.
+
+Fake runners get no prompt. Explicit dispatch or approved follow-up can start [provider runners](../../crates/corgi-adapters/README.md) in scratch space. A planner can produce up to four leaf tasks. Follow-ups pin one successful attempt. The CLI handles [worktree approval](../user/worktrees.md#managed-worker-patches) separately after completion. Git access stays outside the provider runner.
 
 ## Data flow
 

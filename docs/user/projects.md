@@ -4,7 +4,7 @@ Work with one agent that hands tasks to others, instead of running several yours
 
 You talk to the **lead**. It splits what you ask for into tasks, starts other agents (**workers**) on them through herdr-core, checks what they did, and reports to you. The workers have no pane: corgi lists them under the lead, and you can open any of them.
 
-To try queuing requests and keeping a draft while the lead is busy, see [Managed projects](#managed-projects). This separate local preview uses fake jobs only.
+To try queuing requests and keeping a draft while the lead is busy, see [Managed projects](#managed-projects). Managed jobs start in fake mode and have a separate inbox.
 
 ## Start one
 
@@ -32,9 +32,11 @@ It starts a worker for each pull request, checks the problems they find, looks a
 | acme/api#12 | No problems found; changes how sessions expire | Look at `session.rs:80` first |
 | acme/docs#7 | No problems found, checks pass | Approve |
 
-Nothing is posted, approved or merged until you say so ("approve docs#7"). Reviewing uses `gh`, signed in, and a checkout of each repository on the machine.
+### Trusted reviews
 
-When you've been away, ask "where are we?" for the same table.
+Start in a trusted base checkout with `gh` signed in. The brief asks both leads to resolve reviewer guidance **before** inspecting a change, including on follow-ups. The lead uses the [usual order](#the-workers-personas) with the trusted base as the project, rejects links escaping the source and gives the worker one canonical file or the brief alone. Codex skips worker lookup. Claude launches plain `claude` without `--agent` or `--plugin-dir`. Only the Markdown body or TOML instructions count. Overrides cannot replace the review rules.
+
+The brief keeps agents in the trusted base, treats PR content as data and asks them to verify base and head with the host, inspect by SHA and report the reviewed commit. Running PR code needs your approval for that commit and a sandbox with a separate detached checkout. Posting, approving or merging needs explicit permission and a fresh head check. The agents must follow these instructions themselves.
 
 ## The workers' personas
 
@@ -53,9 +55,9 @@ They follow your project's own rules (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md
 
 When either lead starts locally, corgi automatically generates both a Claude Code plugin and Codex TOML files from its built-in Markdown under `personas/` in the [state folder](files-and-paths.md). It installs nothing and leaves your project and user settings alone.
 
-**Claude Code** loads the plugin for this session only. It looks for Markdown in the project's `.claude/agents/` first, then in `~/.claude/agents/`, then in the plugin.
+For ordinary work, **Claude Code** loads the plugin for this session only. It looks for Markdown in the project's `.claude/agents/` first, then in `~/.claude/agents/`, then in the plugin.
 
-**Codex** starts a separate session for each visible `hc` worker. The lead tells the worker to read the first file that exists in this order.
+For ordinary work, **Codex** starts a separate session for each visible `hc` worker. The lead tells the worker to read the first file that exists in this order.
 
 | Order | Where | File |
 |---|---|---|
@@ -77,7 +79,7 @@ The lead chooses these for each task, and says what it chose:
 
 | | What it chooses |
 |---|---|
-| Effort | High for the fixer, builder, designer and reviewer, medium for the shipper, low for the scout. Without a persona: low for mechanical work, medium for ordinary changes, high where a mistake is costly. Never above high. |
+| Effort | High for the fixer, builder, designer and reviewer, medium for the shipper, low for the scout. Without a persona: low for mechanical work, medium for ordinary changes, high where a mistake is costly. Above high only on request. |
 | Model | Your default for that agent. With `claude`, the scout runs on `sonnet`, and the lead may use it for other low-effort work. It asks before using a stronger model than your default. |
 
 What you say comes first, for one task, a kind of task, or all of them:
@@ -90,7 +92,7 @@ This is for the workers. Change the lead's own as in any session, with `/model` 
 
 ## What the lead is told
 
-corgi adds the brief to Claude Code's system prompt or sends it as Codex's first message. The choice of lead determines who does the work, with or without personas.
+corgi starts Claude Code with `--append-system-prompt` and, when available, `--plugin-dir`. Ordinary Claude workers use the plugin with `--agent`. Codex receives its brief as the first message. Both the Codex lead and its workers use `--no-daemon`. The choice of lead determines who does the work, with or without personas.
 
 - **Codex** answers quick questions and status requests directly. It delegates every work request, even a tiny edit. For a single task it starts one worker. It runs independent tasks in parallel and checks each result before starting work that depends on it. It uses only `hc` workers visible in corgi. It never uses internal subagents or lets workers start more agents.
 - **Claude Code** handles work that takes a few seconds itself. It gives anything longer to a worker or runs it in the background so you can always type to it.
@@ -119,45 +121,96 @@ Quitting the lead leaves a shell in its pane, and its workers go on. Closing the
 
 ## Managed projects
 
-On local Unix, you can try a project inbox without starting a model. Fake jobs simulate waiting, approval and completion. They never run your request as a command, edit files in your project or send text to a pane. Existing lead sessions and Markdown task files stay separate.
+Ordinary startup neither starts the managed supervisor nor probes or calls providers. Existing jobs can keep running after detach. Managed projects use a local core, separate from interactive leads, their personas and Markdown notes. Linux supports the ordinary app and fake jobs only. Real managed turns require macOS.
 
-Ordinary startup skips managed projects. In the workspace's folder, press **`C-b i`** (`project-compose`) or **`C-b I`** (`project-inbox`). This starts or finds the local supervisor. Press `n` to create a project, or select one for this folder and press `Enter` to bind it. A bound workspace reopens that project on the next use of either shortcut. If the folder changed, return to the original folder first.
+### Compose and read
 
-| Where | Keys |
+1. In a local workspace press **`C-b i`** for the composer or **`C-b I`** (capital I) for the inbox. Both tmux and herdr presets use your configured prefix (for example, `C-a i` and `C-a I` with `prefix = "C-a"`). Alternatively use **`C-b m`** then `i` or `I`, or run `project-compose` or `project-inbox` at `C-b :`.
+2. This starts or finds the supervisor. Press `n` to create a project or select one for this folder and press `Enter` to bind it. Reopen from the same folder.
+3. Type a request. `Enter` adds a line. **Fake** is the default. `F2` toggles lead/direct and `F3` cycles complete, hold and approval. `Ctrl-S` submits the simulation. It never executes your text or sends it to a provider or pane.
+4. For real assistance, [check setup and sharing below](#real-providers-on-macos) first. Press **`F4`**, choose a worker (`1` Codex, `2` Claude, `3` Pi, `0` return to fake), then a planner (same numbers, `0` direct). **`Ctrl-S`** opens review. Check the destination and text, then **`Ctrl-Y`** confirms. `Esc` backs out. Check the route again on recalled drafts.
+
+**Saved** means the request and event were committed. Keep typing while work runs. One submission per project per client can await a receipt. `Ctrl-P` and `Ctrl-N` browse the last 20 saved submissions, excluding handoffs. `Ctrl-R` retries a pending submission (confirm real sends again). `Ctrl-E` edits a rejection or discards the edits. `Tab` switches views. Inside these views only detach and project navigation work through a Ctrl or Alt prefix. The composer reserves Ctrl-S/R/E/P/N/Y.
+
+Detach with `C-b d` and reopen to recover the draft, cursor and pending submission. For stable draft slots launch separate clients with `CORGI_DRAFT_CLIENT=left corgi` and `CORGI_DRAFT_CLIENT=right corgi`.
+
+In the inbox use ↑/↓ to select, `n` for attention, `PgUp`/`PgDn` for details and `Enter` for a report. `c` copies the open report. Viewing leaves it unread. **`r` marks it read for everyone.** For fake attempts use `a` then `y` to approve, or `l` to release a hold. **`x` then `y` cancels the whole request**, including sibling tasks. Separate follow-ups keep running.
+
+### Real providers on macOS
+
+Use a trusted installation and sign in with the provider's own CLI outside corgi. Use a user-owned home directly under `/Users`. For Claude its name must match the local username. The first executable on PATH and its resolved path must pass ownership and permission checks. Project wrappers can block discovery. These exact CLI versions apply to managed turns only.
+
+| CLI | Setup |
 |---|---|
-| Composer | `Enter` adds a line. `F2` switches between lead and direct. `F3` cycles through complete, hold and approval. `C-s` submits. |
-| Composer history | `C-p` and `C-n` browse saved requests. `C-r` retries a pending submission. `C-e` edits a rejection or discards the edits. |
-| Inbox | `↑` and `↓` select a request. `n` jumps to the next item needing attention. `PgUp` and `PgDn` scroll the details. |
-| Selected attempt | `a` then `y` approves the displayed action. `l` releases a hold. `r` marks a report read for everyone. `x` then `y` requests cancellation. |
-| Either view | `Tab` switches views. `Esc` backs out without approving. `C-b d` detaches and leaves work running. |
+| Codex 0.180.0 | Run `codex login` with default file storage and check `codex login status`. Requires the regular login file and initialized installation ID under `~/.codex`. |
+| Claude Code 2.1.358 | Start native `claude` and sign in. `~/.local/bin/claude` must resolve to `~/.local/share/claude/versions/2.1.358`. |
+| Pi 1.12.0 | Use `pi auth login <provider>` with the default store under `~/.pi/agent`. Pi chooses a built-in model from available logins. |
 
-You can start another draft immediately after submitting. **Saved** means the request and its event are committed. A queued lead request gets its task when the lead is free. Each client can have one submission awaiting a receipt per project. Reopen the composer after detach to recover the draft, cursor and pending submission. For separate, repeatable draft slots in two terminals, launch with `CORGI_DRAFT_CLIENT=left corgi` and `CORGI_DRAFT_CLIENT=right corgi`. Otherwise corgi takes the first free slot.
+Codex and Pi must be in a trusted system or Homebrew bin directory (`/usr/bin`, `/usr/local/bin` or `/opt/homebrew/bin`). They use macOS `sandbox-exec` with read-only login files. Renew expired credentials outside corgi. Claude manages its own login and refresh with **your OS permissions**. Its tool restrictions rely on Claude's flags. Administrative policy and hooks can still apply. Only use it where you trust those settings. No API key variables or custom endpoints are forwarded.
+
+`corgi task providers` explicitly checks installations and version banners without a core or model request. Availability does not establish login, quota or a successful turn. [Adapter checks](../../crates/corgi-adapters/README.md#validation) cover synthetic pairs and individual Codex and Claude arithmetic calls on a Mac. Pi inference remains unverified.
+
+**What you send and pay for.** A real turn uses the CLI's network connection and account and may incur charges. corgi passes fixed role and JSON response instructions plus the following text on stdin in a fresh scratch directory.
+
+- Direct work sends your full request to the worker, including pasted text and line breaks.
+- Planning sends your full request to the lead. It may ask a question with no tasks or generate up to four independent tasks. Each task goes automatically to the selected worker provider in a separate turn, with only its generated description. That description can repeat any of your text. Authorize both destinations up front. There is no second approval, recursive planning or automatic synthesis.
+- A [follow-up](#follow-up-or-verify) sends one selected report and your new instruction, with the source task number, purpose and handling instructions.
+
+Keep secrets out. corgi adds no repository files, terminal output, conversation history or other drafts. There is no managed tool approval, shell, file editing, native delegation, model selection, steering or session resume. Provider-side retention depends on the service. Reports and child descriptions are limited to 4 KiB each. Missing or incompatible CLIs, login failures, timeouts (5 seconds per probe, 180 seconds per turn), malformed output or worker delegation can fail a task. Inspect its report, correct the cause and use a new key for a new attempt.
 
 ### Use the CLI
 
-`corgi task --help` lists the commands. Use the same local core as the TUI, with `--session NAME` or `--socket PATH` before `task` if needed. Commands print one JSON reply on stdout and exit 0 on success, 1 on failure or 2 for invalid arguments. Substitute the numeric project ID returned by `create` for `1` below.
+Use `corgi task --help`. Put `--session NAME` or `--socket PATH` before `task` to select the same local core as the TUI. Commands print one JSON reply on stdout and exit 0 on success, 1 on failure or 2 for invalid arguments. A receipt confirms intake. A queued lead request gets a task when the lead is free. Check completion separately. Replace the example IDs with yours.
 
 ```sh
 corgi task health
 corgi task create --name Shop --root .
 corgi task projects
 corgi task open --project 1
-corgi task submit --project 1 --caller demo --key first --fake hold "Keep the lead busy"
-corgi task submit --project 1 --caller demo --key next "Queue another lead request"
-printf 'Review\ncheckout' | corgi task submit --project 1 --caller demo --key review --direct --fake approval --stdin
+printf '%s\n' 'Keep the lead busy' | corgi task submit --project 1 --caller demo --key first --fake hold --stdin
+printf '%s\n' 'Try approval' | corgi task submit --project 1 --caller demo --key next --direct --fake approval --stdin
 corgi task list --project 1
+```
+
+`submit` defaults to a fake lead with `--fake complete`. Use attempt IDs for `corgi task release --attempt 1`, `corgi task approve --attempt 2` and `corgi task read --attempt 2`. Use the request ID for `corgi task cancel --request 3`.
+
+**The following commands authorize real calls immediately.** Omit `--lead` for direct work. Real requests require stdin. Use up to 16 KiB of UTF-8. For a lost reply retry with the identical project, caller, key, options and input including trailing newlines. Reusing a key with changed content fails.
+
+```sh
+printf '%s\n' 'Shorten this label: Continue to payment' |
+  corgi task dispatch --project 1 --caller demo --key label --worker codex --stdin
+printf '%s\n' 'Plan two independent translations of Welcome into French and Spanish' |
+  corgi task dispatch --project 1 --caller demo --key languages --lead claude --worker codex --stdin
+```
+
+### Follow up or verify
+
+Open a successful report (even a fake one), press `f` for follow-up or `v` for verification, choose a real worker and write the instruction. `Ctrl-S` previews the handoff. Scroll through it, then `Ctrl-Y` sends. `Esc` backs out and another `Esc` discards the handoff. Your ordinary draft stays separate.
+
+For CLI use the **task** ID from the same project. Preview locally first.
+
+```sh
+printf '%s\n' 'Which claims lack supporting evidence?' |
+  corgi task follow-up --project 1 --caller demo --key check --source 4 --worker claude --verify --stdin --preview
+```
+
+Check the destination, report and instruction. Only if you agree to share them, repeat the same command replacing `--preview` with **`--approve-handoff`**. Omit `--verify` from both for an ordinary follow-up. The new request pins the successful source attempt. The JSON-quoted report, framing and instruction must fit 16 KiB together. The report itself may quote your text. No original prompt or earlier chain is added. Verification asks a worker to flag unsupported claims and missing checks using this evidence alone. Run actual tests separately.
+
+### History and recovery
+
+One managed core per state directory supports one lead, four worker slots and 64 pending requests per project. Direct and planned tasks share worker slots. Ten attempts can be outstanding across projects. Cancellation requests termination and cannot recall shared data or charges. Blocked, cancelling and **Unknown** attempts retain capacity until resolved. If launch or exit evidence is uncertain, inspect the attempt and core terminal before doing anything again. Recovery avoids automatic relaunch.
+
+Reconnect to the same core and state directory. `list` and the inbox prioritize unread reports among up to 64 finished requests plus pending work. Recover older reports without acknowledging them.
+
+```sh
+corgi task history --project 1
+corgi task history --project 1 --before 42
 corgi task events --project 1 --after 0
 ```
 
-Use a fresh key for each new submission. If a reply is lost, repeat the same project, caller, key, text (including trailing newlines), route and fake behavior. That returns the first receipt. Changing the payload under the same key gives an error. The default is a lead request with `--fake complete`. `--direct` takes a worker slot independently.
+History returns newest first, up to 64 requests per page. Pass the last request ID as the exclusive `--before` until the page is empty. Pages can be short. Events use a separate cursor, up to 256 changes at a time. Pass the returned cursor to `--after`.
 
-Use the numbers in `list`. For example, `corgi task release --attempt 1` lets a held lead finish. For a blocked attempt, check the reason and action before running `corgi task approve --attempt 2`. After completion, `corgi task read --attempt 2` acknowledges the report. To cancel, use the **request** ID, as in `corgi task cancel --request 3`. A running job keeps its slot until termination is confirmed.
-
-### Preview limits
-
-- One managed core per state directory, one lead and four direct workers per project, ten unresolved attempts across projects. Blocked or uncertain attempts retain capacity. Missing evidence shows as **Unknown** and prevents an automatic relaunch.
-- Up to 64 pending requests per project and 16 KiB of UTF-8 per request. The inbox and `list` include pending requests and up to 64 finished requests, prioritizing unread reports. `events` returns up to 256 changes per page. Pass its cursor to `--after` for the next page.
-- Requests, reports and runner evidence persist under `tasks/<core-id>/` in the [state folder](files-and-paths.md). Drafts and history live under `project-drafts/`. Keep these private and avoid secrets. History has no automatic cleanup. There are no real providers, remote jobs or managed Git worktrees in this preview.
+[Local state](files-and-paths.md) retains request text, task descriptions, reports, provider session IDs, events and read status without automatic expiry. Clean completion can remove temporary runner evidence. Unresolved evidence and finished core terminal records can remain. Keep state, backups, CLI output and copied reports private. See [upgrade and rollback limits](install.md#managed-project-upgrades) and [applying a worker patch](worktrees.md#managed-worker-patches).
 
 ## Related
 

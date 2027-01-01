@@ -20,6 +20,10 @@ installed" and passes. The e2e tests are Unix only (`#![cfg(unix)]`).
 Before committing anything that touches the app, run the whole suite three times and read each result. Commit in a
 separate step after that, never in the same command as the test run.
 
+## Managed checks
+
+Run `cargo test -p corgi-tui --test e2e -- managed_` with `hc` installed for draft recovery, route confirmation, unread reports and CLI behavior. The [offline dispatch matrix](dispatch-matrix.md#offline-gate) checks all nine planner and worker combinations using synthetic CLIs in isolated sessions. Keep fixture features out of distribution builds. These checks do not establish real login or inference compatibility.
+
 ## In a git worktree
 
 A worktree has no Zig or Ghostty of its own, and its path is usually too long for the tests' sockets (see
@@ -126,7 +130,9 @@ the shell the test expects.
 ### Performance checks
 
 - Run `just footprint --baseline /path/to/previous/corgi` on a quiet machine, separately from the suite.
-  See [footprint.md](footprint.md) for budgets, strict mode and how to read the measurements.
+  To compare existing release builds on the same platform, run
+  `just footprint --binary /path/to/candidate/corgi --baseline /path/to/previous/corgi --json > footprint.json`.
+  The [recipe](footprint.md) measures executable size, startup, idle and simulated worker resources, disk growth and recovery in scratch cores. Budgets are provisional.
 - `idle_doesnt_spin` measures corgi's CPU time with `ps` over 3 s, idle and in prefix mode with hints off: under
   0.15 s each.
 - `a_flood_doesnt_drown_the_others` is `#[ignore]`d: three panes run `yes`, and a fourth must still echo within

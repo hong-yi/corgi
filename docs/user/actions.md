@@ -34,6 +34,8 @@ Each action is a [command](commands.md); keys, menus and `[[keys.bind]]` all run
 | New Workspace dialog | `dialog new-workspace` | `N` | `N` | Workspace `N` | Chooser "+ New workspace" |
 | New worktree workspace | `dialog new-worktree` | | | Workspace `W` | |
 | New project with a lead agent | `dialog new-project` | | | Workspace `P` | |
+| [Managed composer](projects.md#compose-and-read) | `project-compose` | `i` | `i` | Workspace `i` | |
+| Managed inbox | `project-inbox` | `I` | `I` | Workspace `I` | |
 | Rename workspace | `rename-workspace [name]` | `$` | `W` | Workspace `$` | |
 | Close workspace | `kill-workspace` | | `D` | Workspace `X` | |
 | Next / previous workspace | `switch-client -n` / `-p`, `next-workspace`, `previous-workspace` | `)`, `(` | | | Click a workspace in the sidebar (goes straight to it) |

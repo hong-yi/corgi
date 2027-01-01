@@ -87,6 +87,9 @@ Or download a build from [the releases](https://github.com/hong-yi/corgi/release
 (`./scripts/bootstrap.sh && cargo install --path crates/corgi --locked`). See [Install](docs/user/install.md) for
 each, the requirements and updating. Windows isn't supported yet.
 
+To upgrade a Homebrew install, run `brew upgrade corgi`, detach and reopen corgi, then run
+`corgi doctor`. If you use managed projects, [back up their state first](docs/user/install.md#managed-project-upgrades).
+
 ## Quick start
 
 ```sh
@@ -108,13 +111,33 @@ C-b d     detach: corgi exits, everything keeps running
 
 Run `corgi` again to come back. [Your first session](docs/user/first-session.md) walks through it.
 
+## Queue work while you type
+
+Ordinary startup launches no managed supervisor or provider. Open the [managed composer](docs/user/projects.md#managed-projects)
+with `C-b i`, press `n` to register the current folder, type a request and press `Ctrl-S`. Start another
+draft immediately. Open `C-b I` for queued work and unread reports. The default is a **local simulation**
+on macOS and Linux. Try it from a shell with `corgi task create --name Demo --root .`, then use the returned ID.
+
+```sh
+printf '%s\n' 'Try the queue' | corgi task submit --project 1 --caller demo --key first --stdin
+corgi task list --project 1
+```
+
+**Real managed assistance is macOS only and may cost money.** [Sign in separately](docs/user/projects.md#real-providers-on-macos).
+Press `F4` to pick a worker and optional planner, then `Ctrl-S` to review and `Ctrl-Y` to send.
+The chosen provider gets your text. A planner can send up to four derived tasks to the worker provider.
+Use only text you can share with both. corgi adds no project files or interactive tools.
+See [CLI examples, follow-ups and patch approval](docs/user/projects.md#use-the-cli).
+
 ## Agent personas
 
-Choose **codex, leading other agents** in [New Project](docs/user/projects.md) (`C-b m` `P`). Its first message
+For interactive project work, install and sign in to `codex` or `claude` on your PATH.
+Choose **codex, leading other agents** or **claude, leading other agents** in [New Project](docs/user/projects.md)
+(`C-b m` `P`). Codex’s first message
 asks it to answer quick questions and status requests directly and delegate every work request, even a tiny edit,
 to visible `hc` workers. It asks Codex to run independent parts in parallel (up to four workers) and check results
-before starting dependent work. Claude Code still handles quick changes itself. The separate
-[managed projects preview](docs/user/projects.md#managed-projects) runs local fake jobs only.
+before starting dependent work. Claude Code can handle quick changes itself. Both use the
+agent’s normal permissions. The lead brief guides behavior and provides no sandbox.
 
 A persona tells a worker how to work, what it must avoid and what to report. corgi comes with six.
 
@@ -130,6 +153,10 @@ A persona tells a worker how to work, what it must avoid and what to report. cor
 When you start either lead locally, corgi automatically writes both a Claude Code plugin and Codex TOML files
 from the [built-in Markdown](https://github.com/hong-yi/corgi/tree/main/.claude/agents) to `personas/` in its
 [state folder](docs/user/files-and-paths.md). It installs nothing and leaves your settings alone.
+
+**Reviews have [separate instructions](docs/user/projects.md#trusted-reviews).** The lead selects optional
+reviewer guidance from trusted sources before inspecting a change. Review agents stay in the trusted base
+checkout. Claude reviewers launch without the plugin or `--agent`. The lookup below describes ordinary work.
 
 **To change a persona**, copy its Markdown file to `.claude/agents/` in your project or `~/.claude/agents/` for
 all projects. Claude Code checks those folders in that order before using corgi's plugin.
@@ -147,8 +174,8 @@ It runs as a separate Codex session. It doesn't load native subagent settings su
 See [Projects](docs/user/projects.md#the-workers-model-and-effort) for how the lead chooses the model and effort.
 
 Keep the same persona name and commit project files so workers in their own worktrees can read them.
-The first match replaces the whole persona. Delete your override to go back. Edits in corgi's state folder
-will be overwritten when a local lead starts.
+The first match replaces the persona file. Mandatory review instructions still apply.
+Delete your override to go back. Starting a local lead overwrites edits in corgi's state folder.
 
 For example, put this in `.claude/agents/reviewer.md` to change the reviewer for one project.
 
@@ -221,7 +248,7 @@ Help:
 - [FAQ](docs/user/faq.md)
 
 For people working on corgi: [the plan](docs/PLAN.md), [the docs outline](docs/OUTLINE.md),
-[the handoff notes](docs/dev/HANDOFF.md) and [the ADRs](docs/dev/adr/).
+[the handoff notes](docs/dev/HANDOFF.md), [the ADRs](docs/dev/adr/) and the [footprint recipe](docs/dev/footprint.md).
 
 What changed: [the changelog](CHANGELOG.md). corgi is licensed under the [MIT License](LICENSE), except
 `crates/corgi-vt/build.rs`, which is derived from herdr-core and stays under the
