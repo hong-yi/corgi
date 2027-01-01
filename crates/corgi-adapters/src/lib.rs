@@ -43,7 +43,7 @@ impl Provider {
     fn login_hint(self) -> &'static str {
         match self {
             Provider::Codex => "check the default Codex file login with `codex login status`",
-            Provider::Claude => "check the default Claude login with `claude auth status`",
+            Provider::Claude => "check the native Claude login outside Corgi",
             Provider::Pi => "check the default Pi login with `pi auth login <provider>` outside Corgi",
         }
     }
@@ -74,15 +74,20 @@ impl Scratch {
         Ok(Self { home, work })
     }
 
-    fn command(&self, exe: &Path) -> Command {
+    fn base_command(&self, exe: &Path) -> Command {
         let mut cmd = Command::new(exe);
         cmd.env_clear()
             .current_dir(&self.work)
             .env("PATH", "/usr/bin:/bin")
             .env("LANG", "en_US.UTF-8")
             .env("TMPDIR", self.home.path().join("tmp"))
-            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
-            .env("PI_OFFLINE", "1");
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        cmd
+    }
+
+    fn command(&self, exe: &Path) -> Command {
+        let mut cmd = self.base_command(exe);
+        cmd.env("PI_OFFLINE", "1");
         for name in ["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"] {
             cmd.env(name, self.home.path());
         }

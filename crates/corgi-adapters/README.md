@@ -1,24 +1,43 @@
 # Managed text turns
 
-Call `probe(provider)` only on explicit opt-in. It runs `--version` without credentials and checks the whole banner. Run synchronous `run(provider, planner, text, cwd, cancelled)` in the attempt runner, away from project input. It repeats the check. The caller owns the terminal, identity, route, cancellation intent and durable receipt. Keep fake as the default.
+Call `probe(provider)` only on explicit opt-in. It runs `--version` with a temporary home and checks the whole banner. Run synchronous `run(provider, planner, text, cwd, cancelled)` in the attempt runner, away from project input. It repeats the check. The caller owns the terminal, identity, route, cancellation intent and durable receipt. Keep fake as the default.
 
-Only trusted, one-shot text is supported. The runner must authorize this scope before calling. No repository access, edits, tool approvals, native delegation, resume, steering, Pi RPC or model selection. The supplied project path is unused. Each invocation gets a fresh private scratch cwd and temporary directory. Probes and fixtures also get a private home without login access. Prompts travel over stdin. Output and diagnostics stay private except for validated answers, session IDs and fixed error categories. Limits are 16 KiB input, 1 MiB stdout, 64 KiB stderr, 5 seconds for probes and 180 seconds for turns.
+Only trusted, one-shot text is supported. The runner must authorize this scope before calling. The text-only contract excludes repository access, edits, tool approvals, native delegation, resume, steering, Pi RPC and model selection. The supplied project path is unused. Each invocation gets a fresh private scratch cwd and temporary directory. Probes and fixtures also use scratch for HOME and provider configuration roots. Prompts travel over stdin. Output and diagnostics stay private except for validated answers, session IDs and fixed error categories. Limits are 16 KiB input, 1 MiB stdout, 64 KiB stderr, 5 seconds for probes and 180 seconds for turns.
 
 ## Installed login
 
-The first executable on PATH must come from a trusted system or Homebrew bin directory or the native Claude launcher in `~/.local/bin` targeting the pinned version. A project shim stops the attempt. The version probe and turn use the same canonical executable. Trust assumes an uncompromised local account, installation, package manager, and system policy.
+Installed turns require macOS. Linux and other Unix systems fail closed. The adapter checks ownership and permissions on the first executable's directory and the resolved path. A project shim stops the attempt. The probe and turn use the same canonical path. Trust assumes an uncompromised local account, installation, package manager and system policy. These checks do not authenticate binary contents or prevent replacement by a trusted owner.
 
-On macOS the adapter clears the environment, uses a fixed system PATH and runs the CLI under `/usr/bin/sandbox-exec`. The default home must be an owned directory under `/Users`. Corgi checks file metadata only. It never opens the login files, links them into scratch, exports keys, or runs login, refresh or credential-printing commands. Custom config roots, API-key variables and endpoint overrides are ignored. Provider network access is necessary for inference. CLI sandbox settings for model tools are independent of this connection.
+The home directory must be owned by the caller under `/Users`. Corgi clears the child environment, uses a fixed system PATH and forwards no API keys, custom config roots or endpoint overrides. Provider network access is necessary for inference.
+
+### Native Claude Code
+
+Only the macOS native installation is supported, including for probes. The first `claude` on PATH must be in `~/.local/bin` and resolve to `~/.local/share/claude/versions/2.1.358`. After verifying the exact banner in scratch, Corgi runs that file directly without `sandbox-exec`. The CLI alone handles its existing login and any refresh. Corgi never inspects Claude login storage, links or copies credentials, or runs authentication commands.
+
+For the turn, Corgi sets only the verified `HOME`, `USER` and `LOGNAME` (the home basename must match `/usr/bin/id -un`), `PATH=/usr/bin:/bin`, `LANG=en_US.UTF-8`, a private `TMPDIR` and the four controls below. The working directory is fresh, empty and outside the project.
+
+| Capability | What the [Claude CLI flags](https://code.claude.com/docs/en/cli-reference) and environment enforce |
+| --- | --- |
+| Built-in tools and delegation | `--restricted` limits command execution and settings. `--tools ''` removes all built-in tools, including file, shell, agent, web search and fetch tools. `--no-chrome` disables browser integration. |
+| Customizations and hooks | `--safe-mode` and empty `--setting-sources` exclude user, project and local customizations, including instructions, plugins and custom agents. `--disable-slash-commands` disables commands and skills. Inline settings set `disableAllHooks` to true. |
+| MCP | `--strict-mcp-config` with no servers supplied skips configured servers. `ENABLE_CLAUDEAI_MCP_SERVERS=false` disables Claude.ai connectors. `--disallowedTools 'mcp__*'` denies all MCP tools, including any from built-in servers. |
+| Permissions and sessions | `dontAsk` and `--permission-prompts none` deny requests requiring approval. Print mode starts a fresh JSON turn. `--no-session-persistence` disables resumable transcripts. Corgi never resumes a session. |
+| Context and traffic | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` disables auto memory. `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` prevents expansion of file mentions. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` suppresses nonessential traffic. |
+
+These are provider-enforced model restrictions. **Claude runs with the user's OS permissions.** Corgi provides no filesystem, network or subprocess sandbox for Claude and cannot guarantee read-only login storage or zero local writes. [Managed policy and forced plugins](https://code.claude.com/docs/en/debug-your-config) can still apply, including managed hooks. Use this adapter only where the pinned CLI and the administrative configuration are trusted to honor the text-only contract.
+
+### Codex and Pi
+
+Codex and Pi require a trusted system or Homebrew bin directory. Corgi checks login file metadata and runs these CLIs under `/usr/bin/sandbox-exec`.
 
 | Provider | Native login and limits |
 | --- | --- |
 | Codex | Private HOME and the default `CODEX_HOME` at `~/.codex`. Only the regular `auth.json` login file and existing `installation_id` are exposed there. The app server requires a read/write open of the latter UUID even on ephemeral turns. It cannot create or replace it. SQLite is directed to scratch. |
-| Claude | Default HOME and Keychain service with USER and LOGNAME verified by `/usr/bin/id -un`. The CLI can run the system Keychain helper. Its only readable user data file is `~/.claude/.credentials.json`. Storage writes and refresh locks are denied. `--bare` would disable native authentication. |
 | Pi | Private HOME and `PI_CODING_AGENT_DIR=~/.pi/agent`. Only `auth.json` and its sibling lock are exposed there. Pi creates the lock directory even for reads. Custom models, settings, system prompts, extensions and shell credential helpers are unavailable. Pi selects a built-in model from its available logins. |
 
-Login files remain read-only. A stale login may require renewal in the standalone CLI. Do that outside Corgi before retrying. The CLI may attempt its own OAuth refresh, but the adapter cannot persist a replacement token. Linux and other Unix systems fail closed for turns because this implementation lacks equivalent login write protection and helper isolation there. Forwarding raw environment credentials is unsupported. Version probes and isolated fixtures remain available.
+Codex and Pi login files remain read-only. A stale login may require renewal in the standalone CLI. Do that outside Corgi before retrying. The CLI may attempt its own OAuth refresh, but the adapter cannot persist a replacement token.
 
-See the [Codex auth documentation](https://developers.openai.com/codex/auth/), [Claude credential storage](https://code.claude.com/docs/en/authentication) and [Claude CLI flags](https://code.claude.com/docs/en/cli-reference). The pinned Pi installation includes `docs/providers.md` and `docs/json.md`.
+See the [Codex auth documentation](https://developers.openai.com/codex/auth/). The pinned Pi installation includes `docs/providers.md` and `docs/json.md`.
 
 ## Launch contract
 
@@ -62,7 +81,7 @@ A clarification or worker answer uses `{"report":"Which language should I use?",
 
 Only `Outcome::Cancelled` confirms cancellation. Keep the reservation on `error.is::<corgi_adapters::TerminationUnknown>()`. A false callback means continue. The adapter checks leader reaping, process group disappearance and pipe closure.
 
-All helpers must remain in the launch process group. The adapter cannot contain deliberately detached daemons. Claude administrative policy and managed plugins can still apply. Codex reports `unified_exec` enabled even with its disable flag. Shell tools are disabled separately, the permissions profile grants only scratch reads, and the macOS profile denies forking for Codex and Pi.
+All helpers must remain in the launch process group. The adapter cannot contain deliberately detached daemons. Codex reports `unified_exec` enabled even with its disable flag. Shell tools are disabled separately, the permissions profile grants only scratch reads, and the macOS profile denies forking for Codex and Pi.
 
 ## Validation
 
@@ -75,10 +94,10 @@ cargo test -p corgi-adapters --features fixture-providers
 
 In this build the real login launcher and live tests are excluded. Set the harness process PATH to **one absolute private directory** owned by the caller (mode 0700) with regular, executable, single-link fixtures named `codex`, `claude`, or `pi`. No installed fallback. Use only trusted synthetic scripts. Keep this feature out of production builds, including builds that unify dependency features.
 
-The ignored release checks use local accounts and may incur inference charges. Run one provider at a time, replacing `codex` with `claude` or `pi` as needed.
+The ignored release checks use local accounts and may incur inference charges. Run one provider at a time. For the Claude arithmetic check, run the following command.
 
 ```sh
-CORGI_LIVE_LOGIN=1 cargo test -p corgi-adapters --test live -- --ignored --exact codex
+CORGI_LIVE_LOGIN=1 cargo test -p corgi-adapters --test live -- claude --ignored
 ```
 
-On the validation Mac the Codex arithmetic check passed. Claude reported no login with the restricted native helper and read-only fallback file, even with the default HOME and verified account name. Allowing the CLI to read `~/.claude.json` in a status check did not resolve it. Pi reported an expired login and failed refresh. Successful Claude and Pi inference remains unverified under these restrictions. All nine lead/worker pairs are tested with synthetic fixtures.
+On the validation Mac, the direct Claude Code 2.1.358 arithmetic check passed with JSON output. This checks the login and response path. It does not exercise prohibited capabilities. The earlier Codex check passed and Pi inference remains unverified after an expired login. All nine lead/worker pairs are tested with synthetic fixtures.

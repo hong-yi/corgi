@@ -12,6 +12,9 @@ use corgi_tasks::{
 };
 use std::io::Read;
 
+mod worktree;
+pub(crate) use worktree::leased;
+
 #[derive(Debug, Subcommand)]
 pub enum Action {
     /// Start or check the local supervisor and show the core ID.
@@ -78,6 +81,8 @@ pub enum Action {
     },
     /// Reconstruct a text-only handoff from one successful task report. Never resumes a session.
     FollowUp(FollowUp),
+    /// Preview, approve or release a worker patch in a new local worktree.
+    Worktree(worktree::Args),
     /// Page through project history without marking reports read.
     History {
         #[arg(long)]
@@ -236,7 +241,7 @@ fn read_text(input: impl Read) -> Result<String> {
 impl Action {
     fn command(self, input: impl Read) -> Result<Command> {
         Ok(match self {
-            Self::Providers => unreachable!("local query"),
+            Self::Providers | Self::Worktree(_) => unreachable!("local operation"),
             Self::Health => Command::Health,
             Self::Projects => Command::Projects,
             Self::Create { name, root, workspace } => Command::Create {
@@ -328,6 +333,10 @@ pub fn error(mut message: String, status: i32) -> ! {
     // Clap may quote an accidentally supplied positional prompt in its diagnostic.
     if status == 2 {
         for (a, b) in std::env::args_os().zip(std::env::args_os().skip(1)) {
+            if a == "task" && b == "worktree" {
+                message = "Invalid arguments. See corgi task worktree --help.".into();
+                break;
+            }
             if a == "task" && b == "follow-up" {
                 message =
                     "Use --stdin and either --preview or --approve-handoff. See corgi task follow-up --help.".into();
@@ -353,6 +362,13 @@ pub fn run(transport: &hc_proto::Transport, action: Action) -> Result<()> {
         .build()
         .unwrap_or_else(|e| error(e.to_string(), 1));
     let call = |cmd| runtime.block_on(corgi_supervisor::call(transport, &crate::paths::state_dir(), cmd));
+    if let Action::Worktree(args) = action {
+        let reply = args
+            .run(&crate::paths::state_dir(), call)
+            .unwrap_or_else(|e| error(e.to_string(), 1));
+        println!("{reply}");
+        return Ok(());
+    }
     if let Action::FollowUp(f) = &action
         && f.preview
     {

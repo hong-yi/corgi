@@ -106,10 +106,21 @@ impl App {
             }
             Outcome::Remove(i) => {
                 let w = sh.list[i].clone();
-                if w.main {
+                #[cfg(unix)]
+                if sh.machine.is_none() && crate::task::leased(&w.path) {
                     sh.view.at = i;
                     self.mode = Mode::Worktrees(sh);
-                    self.notify("that's the repository's own checkout: it can't be removed".into());
+                    self.notify("leased worktree. Use corgi task worktree --release first".into());
+                    return;
+                }
+                if w.main || w.locked {
+                    sh.view.at = i;
+                    self.mode = Mode::Worktrees(sh);
+                    self.notify(if w.main {
+                        "that's the repository's own checkout: it can't be removed".into()
+                    } else {
+                        "worktree locked. Unlock it before removal".into()
+                    });
                     return;
                 }
                 let name = w
@@ -120,9 +131,6 @@ impl App {
                 if w.dirty {
                     message.push(("⚠ it has uncommitted changes: they'll be lost".into(), true));
                 }
-                if w.locked {
-                    message.push(("⚠ it's locked".into(), true));
-                }
                 let open = self.workspace_at(&w.path, &sh.machine);
                 if open.is_some() {
                     message.push(("its workspace closes too".into(), false));
@@ -131,7 +139,7 @@ impl App {
                     does: dialogs::Does::RemoveWorktree {
                         folder: sh.folder.clone(),
                         path: w.path,
-                        force: w.dirty || w.locked,
+                        force: w.dirty,
                         machine: sh.machine.clone(),
                         workspace: open,
                     },
@@ -151,6 +159,11 @@ impl App {
         machine: Option<String>,
         workspace: Option<String>,
     ) {
+        #[cfg(unix)]
+        if machine.is_none() && crate::task::leased(path) {
+            self.notify("leased worktree. Use corgi task worktree --release first".into());
+            return;
+        }
         if let Some(ws) = workspace
             && let Some(s) = self.doc.workspace(&ws)
         {
@@ -161,7 +174,8 @@ impl App {
                 .collect();
             self.kill(panes);
         }
-        let force = if force { " --force --force" } else { "" };
+        // A lock may have appeared since the dialog opened. Never override it.
+        let force = if force { " --force" } else { "" };
         let line = format!(
             "git -C {} worktree remove{force} {}",
             crate::worktree::quote(folder),

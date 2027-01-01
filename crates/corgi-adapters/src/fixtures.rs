@@ -150,7 +150,7 @@ fn exercise(name: &str) {
             Provider::Claude,
             "2.1.358 (Claude Code)",
             "2.1.358",
-            "--print --restricted --safe-mode --tools --disable-slash-commands --strict-mcp-config --no-session-persistence dontAsk json",
+            "", // Check the entire argument list, including empty arguments, below.
         ),
         "pi" => (
             Provider::Pi,
@@ -206,8 +206,32 @@ fn exercise(name: &str) {
         assert!(args.lines().any(|arg| arg == flag), "{flag}");
     }
     if provider == Provider::Claude {
-        assert!(args.contains("--tools\n\n") && args.contains("--setting-sources\n\n"));
-        assert!(args.contains("--disallowedTools\nmcp__*\n") && !args.contains("--bare"));
+        assert_eq!(
+            args.lines().collect::<Vec<_>>(),
+            [
+                "--print",
+                "--restricted",
+                "--safe-mode",
+                "--setting-sources",
+                "",
+                "--settings",
+                r#"{"disableAllHooks":true}"#,
+                "--tools",
+                "",
+                "--disallowedTools",
+                "mcp__*",
+                "--disable-slash-commands",
+                "--strict-mcp-config",
+                "--no-chrome",
+                "--permission-mode",
+                "dontAsk",
+                "--permission-prompts",
+                "none",
+                "--no-session-persistence",
+                "--output-format",
+                "json",
+            ]
+        );
     }
     if provider == Provider::Codex {
         assert!(args.starts_with("--ask-for-approval\nnever\nexec\n"));
