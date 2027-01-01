@@ -22,7 +22,7 @@ pub struct Made {
     pub result: Result<String, String>,
     pub name: Option<String>,
     pub machine: Option<String>,
-    pub run: Option<Run>,
+    pub program: Option<String>,
 }
 
 /// What a dialog does when it's submitted.
@@ -500,9 +500,9 @@ impl App {
 
     /// The folder with the personas for a lead here, brought up to date. `None` if it can't be
     /// written: the lead starts all the same, and works without them.
-    fn personas(&mut self) -> Option<String> {
+    fn personas(&mut self, lead: &str) -> Option<String> {
         let dir = crate::personas::dir();
-        if let Err(e) = crate::personas::write(&dir) {
+        if let Err(e) = crate::personas::write(&dir, lead) {
             tracing::warn!("personas in {}: {e}", dir.display());
             self.notify(format!("the lead starts without personas: {}: {e}", dir.display()));
             return None;
@@ -510,17 +510,19 @@ impl App {
         dir.to_str().map(str::to_string)
     }
 
+    /// Only prepare personas once the folder is valid and any requested worktree exists.
+    fn first_program(&mut self, program: &str, local: bool) -> Option<Run> {
+        let personas = program
+            .strip_prefix("l:")
+            .filter(|lead| local && crate::lead::AGENTS.contains(lead))
+            .and_then(|lead| self.personas(lead));
+        run_of(program, &self.config.worktrees.directory, personas.as_deref())
+    }
+
     /// Ok(true): done, the dialog goes; Ok(false): it stays, waiting (`busy`).
     fn submit(&mut self, d: &mut Dialog) -> Result<bool, String> {
         let f = &d.form;
         let name = Some(f.value("name").trim().to_string()).filter(|n| !n.is_empty());
-        let program = f.value("program");
-        let personas = if program.starts_with("l:") && !self.elsewhere(f) {
-            self.personas()
-        } else {
-            None
-        };
-        let run = run_of(&program, &self.config.worktrees.directory, personas.as_deref());
         match &d.does {
             Does::RenameWorkspace { ws } => {
                 if let Some(s) = self.doc.workspace_mut(ws) {
@@ -564,12 +566,13 @@ impl App {
                     let path = Some(f.value("path").trim().to_string()).filter(|p| !p.is_empty());
                     let line =
                         crate::worktree::script(&folder, &branch, path.as_deref(), &self.config.worktrees.directory);
-                    self.make_worktree(line, name, machine, run);
+                    self.make_worktree(line, name, machine, Some(f.value("program")));
                     d.busy = true;
                     d.form.error = None;
                     d.form.message = vec![(format!("making a worktree on {branch}…"), false)];
                     return Ok(false);
                 }
+                let run = self.first_program(&f.value("program"), machine.is_none());
                 let (ws, win) = (self.doc.alloc('s'), self.doc.alloc('w'));
                 self.spawn(
                     Purpose::Workspace {
@@ -626,6 +629,7 @@ impl App {
                     .ok_or("no workspace to put it in")?;
                 let machine = self.doc.workspace(&ws).and_then(|s| s.machine.clone());
                 let cwd = folder(&f.value("cwd"), machine.is_none())?;
+                let run = self.first_program(&f.value("program"), machine.is_none());
                 let layout = f.value("layout");
                 let &(_, _, panes, preset) = LAYOUTS.iter().find(|l| l.0 == layout).unwrap_or(&LAYOUTS[0]);
                 let win = self.doc.alloc('w');
@@ -639,7 +643,13 @@ impl App {
     }
 
     /// Make a git worktree (through core, on the workspace's machine); `Msg::Worktree` says how it went.
-    pub(super) fn make_worktree(&self, line: String, name: Option<String>, machine: Option<String>, run: Option<Run>) {
+    pub(super) fn make_worktree(
+        &self,
+        line: String,
+        name: Option<String>,
+        machine: Option<String>,
+        program: Option<String>,
+    ) {
         let (c, out) = (self.client.clone(), self.out.clone());
         tokio::spawn(async move {
             let params = json!({"line": line, "on": machine, "timeout": 120});
@@ -672,7 +682,7 @@ impl App {
                 result,
                 name,
                 machine,
-                run,
+                program,
             }));
         });
     }
@@ -686,6 +696,10 @@ impl App {
                 if waiting {
                     self.mode = Mode::Normal;
                 }
+                let run = m
+                    .program
+                    .as_deref()
+                    .and_then(|p| self.first_program(p, m.machine.is_none()));
                 let (ws, win) = (self.doc.alloc('s'), self.doc.alloc('w'));
                 self.spawn(
                     Purpose::Workspace {
@@ -696,7 +710,7 @@ impl App {
                     },
                     Some(path),
                     m.machine,
-                    m.run,
+                    run,
                 );
             }
             Err(e) if waiting => {

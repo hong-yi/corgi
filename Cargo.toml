@@ -29,9 +29,10 @@ unimplemented = "warn"
 redundant_clone = "warn"
 
 [profile.release]
-# Thin LTO with parallel codegen: release builds about twice as fast as fat LTO with one
-# codegen unit, for a binary a little larger (a terminal UI doesn't feel the difference).
-lto = "thin"
+# Optimize Rust and bundled SQLite for size. Fat LTO shrinks the Rust code further
+# while keeping parallel codegen for the individual crates.
+opt-level = "s"
+lto = "fat"
 codegen-units = 16
 strip = true
 

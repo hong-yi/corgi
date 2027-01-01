@@ -18,6 +18,13 @@ pub(crate) fn unknown(reason: &str) -> Decision {
     }
 }
 
+// hc 0.1.19 starts local IDs with a nonzero decimal digit, then uses
+// its full alphabet (t19, t1b, t1c, ...). Names and remote addresses are not IDs.
+fn local_terminal_id(address: &str) -> bool {
+    matches!(address.as_bytes(), [b't', b'1'..=b'9', rest @ ..]
+        if rest.iter().all(|b| b"0123456789bcdfghjkmnpqrstvwxyz".contains(b)))
+}
+
 pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evidence, starting: bool) -> Decision {
     let [term] = terms else {
         return unknown("Missing or duplicate attempt terminal");
@@ -25,9 +32,7 @@ pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evid
     let launch = &active.launch;
     let address = &term.address;
     if &evidence.manifest.launch != launch
-        || !address
-            .strip_prefix('t')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || !local_terminal_id(address)
         || active.terminal.as_ref().is_some_and(|t| t != address)
         || term.argv != evidence.manifest.argv
         || labels(launch)
@@ -118,7 +123,7 @@ mod tests {
     use crate::runner::{Handshake, Manifest, Message};
     use corgi_tasks::{AttemptId, Launch, ProjectId, RequestId, Route, TaskId};
 
-    fn fixture() -> (ActiveAttempt, Terminal, Evidence) {
+    fn fixture(address: &str) -> (ActiveAttempt, Terminal, Evidence) {
         let launch = Launch {
             project: ProjectId(2),
             request: RequestId(4),
@@ -130,7 +135,7 @@ mod tests {
         };
         let runner = Handshake {
             token: "secret".into(),
-            terminal: "t12".into(),
+            terminal: address.into(),
             pid: 731,
         };
         let term = Terminal {
@@ -172,8 +177,48 @@ mod tests {
     }
 
     #[test]
+    fn reconciles_local_core_addresses_beyond_t19() {
+        for address in ["t1", "t10", "t19", "t1b", "t1c", "t9z", "t100", "t2b0y"] {
+            let (mut active, term, e) = fixture(address);
+            active.terminal = Some(address.into());
+            let d = decide(&active, &[term], &e, false);
+            assert!(
+                matches!(
+                    &d.observations[..],
+                    [Observation::Running { terminal }, Observation::Succeeded { .. }] if terminal == address
+                ),
+                "{address}: {d:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn matching_evidence_cannot_turn_a_name_or_remote_address_into_a_local_id() {
+        for address in [
+            "", "t", "1b", "T1b", "t0", "t01", "tb", "tb1", "t1a", "t1e", "t1i", "t1l", "t1o", "t1u", "t1B", "t1-b",
+            "t1b ", "t1雪", "vps/t1b", "t1b/t2",
+        ] {
+            let (mut active, term, e) = fixture(address);
+            active.terminal = Some(address.into());
+            ambiguous(decide(&active, &[term], &e, false));
+        }
+    }
+
+    #[test]
+    fn other_valid_ids_cannot_substitute_for_the_recorded_terminal_or_handshake() {
+        let (mut active, term, mut e) = fixture("t1b");
+        let terms = std::slice::from_ref(&term);
+        active.terminal = Some("t1c".into());
+        ambiguous(decide(&active, terms, &e, false));
+        active.terminal = None;
+        e.runner.as_mut().unwrap().terminal = "t1c".into();
+        e.outcome.as_mut().unwrap().runner.terminal = "t1c".into();
+        ambiguous(decide(&active, terms, &e, false));
+    }
+
+    #[test]
     fn finished_before_address_commit_needs_all_the_evidence() {
-        let (active, term, mut e) = fixture();
+        let (active, term, mut e) = fixture("t1b");
         let terms = std::slice::from_ref(&term);
         assert!(matches!(
             &decide(&active, terms, &e, false).observations[..],
@@ -195,7 +240,7 @@ mod tests {
 
     #[test]
     fn control_requires_a_single_live_match_and_cancellation_requires_its_exit() {
-        let (mut active, mut term, mut e) = fixture();
+        let (mut active, mut term, mut e) = fixture("t1c");
         active.control = Some(Control::Cancel);
         active.state = TaskState::Cancelling;
         e.outcome = None;
@@ -216,7 +261,7 @@ mod tests {
 
     #[test]
     fn approval_is_specific_and_does_not_repeat() {
-        let (mut active, mut term, mut e) = fixture();
+        let (mut active, mut term, mut e) = fixture("t12");
         active.launch.fake = Fake::Approval;
         e.manifest.launch.fake = Fake::Approval;
         term.state = "live".into();

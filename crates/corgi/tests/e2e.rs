@@ -2687,9 +2687,8 @@ fn a_worker_is_listed_peeked_at_and_ends_with_its_lead() {
     }
 }
 
-/// Stand-ins for the real agents: one that says it's an agent, what it was told and which of
-/// corgi's personas it can read, and a second on the PATH so that what's offered doesn't depend
-/// on the machine. Returns the PATH that has them.
+/// Stand-ins for both leads. They show what they were told and which plugin they got.
+/// Returns the PATH that has them.
 fn fake_agents(core: &Core) -> String {
     let bin = core.dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -2699,7 +2698,8 @@ fn fake_agents(core: &Core) -> String {
             &f,
             format!(
                 "#!/bin/sh\nprintf '\\033]7501;state=working:app=fake-{name}\\033\\\\'\n\
-                 echo \"told $(printf '%s' \"$2\" | head -c 23)\"\n\
+                 printf '%s' \"$2\" > \"$XDG_STATE_HOME/{name}-brief\"\n\
+                 echo \"{name} told $(printf '%s' \"$2\" | head -c 23)\"\n\
                  [ \"$3\" = --plugin-dir ] && [ -f \"$4/.claude-plugin/plugin.json\" ] || set -- '' '' '' /nowhere\n\
                  echo \"personas: $(ls \"$4/agents\" 2>/dev/null | wc -l | tr -d ' ')\"\nread x\n\
                  printf '\\033]7501;state=clear\\033\\\\'\n"
@@ -2709,6 +2709,33 @@ fn fake_agents(core: &Core) -> String {
         std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
+}
+
+fn new_project(h: &mut Corgi, lead: &str) {
+    h.typ("\x02:");
+    h.wait_for("COMMAND", 10);
+    h.typ("dialog new-project\r");
+    h.wait_for("claude, leading other agents", 10);
+    if lead == "codex" {
+        // Down to Program, then select the next lead.
+        h.typ("\x0e\x0e\x0e ");
+        h.wait_for("codex, leading other agents", 10);
+    }
+    h.typ("\r");
+    h.wait_for(&format!("{lead} told You are the lead agent"), 10);
+}
+
+fn check_codex_agents(core: &Core) {
+    let agents = core.dir.join("s/corgi/personas/codex/agents");
+    assert_eq!(std::fs::read_dir(&agents).unwrap().count(), 6);
+    for name in ["builder", "designer", "fixer", "reviewer", "scout", "shipper"] {
+        let file = std::fs::read_to_string(agents.join(format!("{name}.toml"))).unwrap();
+        let agent: toml::Table = toml::from_str(&file).unwrap();
+        assert_eq!(agent["name"].as_str(), Some(name));
+    }
+    assert!(!core.dir.join(".codex").exists());
+    assert!(!core.dir.join("codex/agents").exists());
+    assert!(!core.dir.join("codex/config.toml").exists());
 }
 
 /// A project: a workspace whose agent is told to lead others. Quitting it leaves a shell, so
@@ -2722,15 +2749,10 @@ fn a_new_project_starts_a_lead_agent() {
     h.wait_for("Workspaces", 10);
     h.wait_for("$", 10);
     let first = live(&core);
-    h.typ("\x02:");
-    std::thread::sleep(Duration::from_millis(250));
-    h.typ("dialog new-project\r");
-    h.wait_for("claude, leading other agents", 10);
-    std::thread::sleep(Duration::from_millis(250));
-    h.typ("\r");
-    h.wait_for("told You are the lead agent", 10);
+    new_project(&mut h, "claude");
     // It's given the personas for its workers, in corgi's own folder.
     h.wait_for("personas: 6", 10);
+    check_codex_agents(&core);
     // It's in front in its terminal, not the shell that started it: listed as an agent.
     h.wait_for(" L  fake-claude", 10);
     h.wait_for(" L  0:", 10);
@@ -2750,6 +2772,67 @@ fn a_new_project_starts_a_lead_agent() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+#[test]
+fn an_invalid_project_folder_doesnt_write_personas() {
+    let Some(core) = Core::start("lv") else { return };
+    let path = fake_agents(&core);
+    let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
+    h.wait_for("$", 10);
+    h.typ("\x02:");
+    h.wait_for("COMMAND", 10);
+    h.typ("dialog new-project\r");
+    h.wait_for("claude, leading other agents", 10);
+    h.typ("\x15/no/such/folder\r");
+    h.wait_for("isn't a folder here", 5);
+    assert!(!core.dir.join("s/corgi/personas").exists());
+    h.typ("\x1b");
+    h.wait_for("NORMAL", 5);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
+#[test]
+fn a_codex_lead_refreshes_personas_in_corgis_state_folder() {
+    let Some(core) = Core::start("lc") else { return };
+    let path = fake_agents(&core);
+    let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
+    h.wait_for("$", 10);
+    let dir = core.dir.join("s/corgi/personas");
+    assert!(!dir.exists());
+    std::fs::create_dir_all(dir.join("codex/agents")).unwrap();
+    std::fs::write(dir.join("codex/agents/scout.toml"), "stale").unwrap();
+    new_project(&mut h, "codex");
+    check_codex_agents(&core);
+    let brief = std::fs::read_to_string(core.dir.join("s/codex-brief")).unwrap();
+    assert!(brief.contains(&format!("{}/codex/agents/<persona>.toml", dir.display())));
+    assert!(!brief.contains(&format!("{}/agents/", dir.display())));
+    assert!(brief.contains("Delegate every work request, even a tiny edit, to visible `hc` workers only"));
+    assert!(dir.join(".claude-plugin/plugin.json").is_file());
+    assert_eq!(std::fs::read_dir(dir.join("agents")).unwrap().count(), 6);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
+#[test]
+fn a_blocked_codex_folder_still_leaves_claude_its_personas() {
+    let Some(core) = Core::start("lf") else { return };
+    let path = fake_agents(&core);
+    let dir = core.dir.join("s/corgi/personas");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("codex"), "in the way").unwrap();
+    let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
+    h.wait_for("$", 10);
+    new_project(&mut h, "claude");
+    h.wait_for("personas: 6", 10);
+    new_project(&mut h, "codex");
+    h.wait_for("the lead starts without personas", 10);
+    let brief = std::fs::read_to_string(core.dir.join("s/codex-brief")).unwrap();
+    assert!(brief.contains("Delegate every work request"));
+    assert!(!brief.contains("/agents/"));
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
 /// corgi's folder for the personas can't be written: the lead starts without them, and corgi says so.
 #[test]
 fn a_lead_starts_when_the_personas_cant_be_written() {
@@ -2761,14 +2844,8 @@ fn a_lead_starts_when_the_personas_cant_be_written() {
     let mut h = Corgi::spawn_env(&core, &[("PATH", path.as_str())]);
     h.wait_for("NORMAL", 10);
     h.wait_for("$", 10);
-    h.typ("\x02:");
-    std::thread::sleep(Duration::from_millis(250));
-    h.typ("dialog new-project\r");
-    h.wait_for("claude, leading other agents", 10);
-    std::thread::sleep(Duration::from_millis(250));
-    h.typ("\r");
+    new_project(&mut h, "claude");
     h.wait_for("the lead starts without personas", 10);
-    h.wait_for("told You are the lead agent", 10);
     h.wait_for("personas: 0", 10);
     h.typ("\x02d");
     assert_eq!(h.wait_exit(5), 0);
@@ -3859,6 +3936,7 @@ fn managed_composer_queues_while_full_and_restores_the_next_draft() {
         .filter(|e| e["kind"] == "saved" && e["request"] == 6);
     assert_eq!(saved.count(), 1);
     h.wait_for("Needs you 6", 10);
+    assert!(!state.join("personas").exists());
     h.typ("still-");
     h.wait_for("left-middle-still-right", 10);
     h.typ("\x1b");

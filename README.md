@@ -110,8 +110,13 @@ Run `corgi` again to come back. [Your first session](docs/user/first-session.md)
 
 ## Agent personas
 
-A [lead agent](docs/user/projects.md) (`C-b m` `P`) gives each task to a worker with a persona: a file that says how
-it works, what it must not do, and what it reports. corgi comes with six, for any project:
+Choose **codex, leading other agents** in [New Project](docs/user/projects.md) (`C-b m` `P`). Its first message
+asks it to answer quick questions and status requests directly and delegate every work request, even a tiny edit,
+to visible `hc` workers. It asks Codex to run independent parts in parallel (up to four workers) and check results
+before starting dependent work. Claude Code still handles quick changes itself. The separate
+[managed projects preview](docs/user/projects.md#managed-projects) runs local fake jobs only.
+
+A persona tells a worker how to work, what it must avoid and what to report. corgi comes with six.
 
 | Persona | For | Limits |
 |---|---|---|
@@ -122,17 +127,30 @@ it works, what it must not do, and what it reports. corgi comes with six, for an
 | `reviewer` | A pull request, branch, document or design | Changes and posts nothing |
 | `shipper` | Commit, push, pull request, CI, merge, release, the way your project does it | Only the steps you ask for |
 
-**To change one,** copy its file from [`.claude/agents/`](https://github.com/hong-yi/corgi/tree/main/.claude/agents)
-on GitHub to one of these, with the same file name, and edit it:
+When you start either lead locally, corgi automatically writes both a Claude Code plugin and Codex TOML files
+from the [built-in Markdown](https://github.com/hong-yi/corgi/tree/main/.claude/agents) to `personas/` in its
+[state folder](docs/user/files-and-paths.md). It installs nothing and leaves your settings alone.
 
-- `.claude/agents/` in your project, for that project. Commit it, so that workers in their own git worktree have it.
-- `~/.claude/agents/`, for all your projects.
+**To change a persona**, copy its Markdown file to `.claude/agents/` in your project or `~/.claude/agents/` for
+all projects. Claude Code checks those folders in that order before using corgi's plugin.
 
-The project's wins over yours, and both win over corgi's. Yours replaces corgi's completely: nothing is merged, and
-it no longer gets corgi's updates. Delete it to go back. Don't edit corgi's own copy, in
-`~/.local/state/corgi/personas`: corgi writes it again.
+**For Codex**, you can also write a TOML file. Each visible `hc` worker reads the first match in this order.
 
-For example, a reviewer for one project, as `.claude/agents/reviewer.md`:
+1. `.codex/agents/<persona>.toml` in the project
+2. `.claude/agents/<persona>.md` in the project
+3. `$CODEX_HOME/agents/<persona>.toml` (defaults to `~/.codex/agents/<persona>.toml`)
+4. `~/.claude/agents/<persona>.md`
+5. `personas/codex/agents/<persona>.toml` in corgi's state folder
+
+The worker follows only `developer_instructions` in TOML or the Markdown body after the `---` front matter.
+It runs as a separate Codex session. It doesn't load native subagent settings such as model or tool restrictions.
+See [Projects](docs/user/projects.md#the-workers-model-and-effort) for how the lead chooses the model and effort.
+
+Keep the same persona name and commit project files so workers in their own worktrees can read them.
+The first match replaces the whole persona. Delete your override to go back. Edits in corgi's state folder
+will be overwritten when a local lead starts.
+
+For example, put this in `.claude/agents/reviewer.md` to change the reviewer for one project.
 
 ```markdown
 ---
@@ -149,10 +167,6 @@ You review one change. Don't edit, comment, approve, merge or push.
 End with your verdict (approve, request changes, or needs a person's look), each problem with its
 `file:line`, and what you couldn't check.
 ```
-
-**With Codex** the same files and the same order hold. Codex can't load them itself, so its worker is told to read
-the file first and work as it says. The settings between the `---` lines (`model`, `tools`) don't apply there, so the
-limits are instructions only.
 
 ## Coming from tmux or herdr
 

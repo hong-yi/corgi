@@ -7,11 +7,13 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ### Added
 
+- Starting a local Claude Code or Codex lead generates both the Claude Code plugin and Codex TOML personas from the same built-in Markdown in corgi's state folder. Codex workers look for [project and user overrides](docs/user/projects.md#the-workers-personas) first, preferring TOML at each level.
 - [Managed projects](docs/user/projects.md#managed-projects) are an opt-in, local Unix preview with fake jobs only. Use `C-b i` to queue a request and keep drafting, `C-b I` to approve or read reports, or `corgi task` for JSON replies. Drafts and queued work survive detach. One managed core per state directory supports up to one lead and four workers per project, with ten outstanding attempts overall.
 - Dialogs: a folder field (New Workspace, New Window, New Project) lists the folders that match as you type, whatever the case. `↓` and `↑` choose one, `Tab` fills it in and lists what's inside it, and a click fills one in too. `Enter` still takes the folder that's in the field. See [folder fields](docs/user/workspaces-and-windows.md#folder-fields).
 
 ### Changed
 
+- New Codex leads are asked to delegate every work request to visible `hc` workers, run up to four independent tasks in parallel, check results before starting dependent tasks, and answer quick questions and status requests directly. Claude Code and leads already running keep their previous instructions.
 - Dialogs: while folders are listed, `Tab` fills in the chosen one instead of what the matches start with, the arrows move in the list and not between fields, and `Esc` closes the list before it cancels the dialog. `C-n` and `C-p` still go to the next and previous field.
 
 ### Fixed

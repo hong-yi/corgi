@@ -24,10 +24,10 @@ pub fn leads(t: &hc_proto::Terminal, workers: &crate::workers::Workers, p: &str)
     is(t) || (crate::status::agent(t).is_some() && workers.contains_key(p))
 }
 
-/// What a lead is told. `{worker}` is how it starts a worker, `{options}` how that
-/// takes a model and an effort, `{lighter}` when it may take a lighter model, `{worktrees}` the folder that
-/// `[worktrees] directory` names. `{team}` is who the workers are and `{effort}` and `{ending}` what goes with
-/// that: with personas (`crate::personas`), whose files say how each works, or without.
+/// What a lead is told. `{delegation}` says which requests it hands off, `{worker}` how it starts a worker,
+/// `{options}` how that takes a model and an effort, `{lighter}` when it may take a lighter model,
+/// `{worktrees}` the folder that `[worktrees] directory` names. `{team}` is who the workers are
+/// and `{effort}` and `{ending}` depend on whether they have personas (`crate::personas`).
 ///
 /// Workers are silent (`--no-notify`) and waited for: `hc send`, and core's own notes, are typed
 /// into the lead's input box, where they join whatever the person has half written and submit it.
@@ -42,7 +42,7 @@ const BRIEF: &str = r#"You are the lead agent of this project. The person talks 
 You start workers with herdr-core's command, `hc`. The person sees them listed under you and can open any of them.
 
 Who does what:
-- The person must always be able to type to you. Do yourself what takes you less than about 10 seconds: an answer, a small change, a quick check. Give anything longer to a worker, or run it in your shell tool's background mode: builds, tests and your own checks too.
+{delegation}
 - If the request is unclear in a way that changes the split, ask first. Otherwise say in a line or two who does what, and start.
 - At most 4 workers at once; start the next as one ends. Give each its own files, so they don't undo each other's work.
 - The work can span several repositories: a worker's folder is the repository its task is in. If you can't find it here, ask where it is.
@@ -88,6 +88,12 @@ Reporting to the person:
 - When one of several tasks ends, report that one in a few lines and say how many are still going. When all have ended, or the person asks where things stand, give a table: each task (with its link), its outcome, their next action. Put those that need them first, and changes to make below it.
 - If you need a decision, end with that question and what you recommend."#;
 
+const CLAUDE_DELEGATION: &str = r#"- The person must always be able to type to you. Do yourself what takes you less than about 10 seconds: an answer, a small change, a quick check. Give anything longer to a worker, or run it in your shell tool's background mode: builds, tests and your own checks too."#;
+
+const CODEX_DELEGATION: &str = r#"- Answer quick questions and status requests directly. Delegate every work request, even a tiny edit, to visible `hc` workers only. Never use internal Codex subagents or let workers start other agents.
+- Split each work request into tasks. Run independent tasks in parallel. For a single task, start one worker. Start a dependent task only after you've checked the result it needs and can give it to the worker.
+- Coordinate the work yourself. Ask the person for clarification when needed, review the work, verify the results and report back."#;
+
 /// The workers, by persona: what each is for, and its effort (as in its file; a test checks).
 const TEAM: &str = r#"Each worker takes on a persona, whose file says how it works and reports: don't repeat that in its task.
 - scout (effort low): a question that takes more than a quick look.
@@ -110,6 +116,10 @@ const ENDING: &str = r#""Commit your work on this branch if you changed files. E
 /// The brief for `agent`, with worktrees under `worktrees` and corgi's personas in the folder
 /// `personas` (`None`: they aren't on the lead's machine).
 fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
+    let delegation = match agent {
+        "codex" => CODEX_DELEGATION,
+        _ => CLAUDE_DELEGATION,
+    };
     let worker = match (agent, personas) {
         // Its shared server would run its commands outside core's terminal.
         ("codex", _) => "codex --no-daemon".to_string(),
@@ -127,13 +137,14 @@ fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
         _ => "For low-effort work you may use `sonnet`.",
     };
     let pick = match (agent, personas) {
-        // It can't load Claude's persona files, but does as one says when told to read it (tried
-        // with codex 0.180.0).
+        // An hc worker reads the instructions itself. It isn't a native Codex subagent.
         ("codex", Some(dir)) => format!(
-            "Start its task with: \"Read the first of these files that exists, and work as it says (skip the \
-             settings between its --- lines): .claude/agents/<persona>.md, ~/.claude/agents/<persona>.md, {}.\" \
-             Those first two folders may have others.",
-            quote(&format!("{dir}/agents/<persona>.md"))
+            "Start its task with: \"Read the first file that exists in this order: .codex/agents/<persona>.toml, \
+             .claude/agents/<persona>.md, ${{CODEX_HOME:-~/.codex}}/agents/<persona>.toml, ~/.claude/agents/<persona>.md, \
+             {}. If CODEX_HOME is unset or empty, use ~/.codex. For TOML, follow only developer_instructions. \
+             For Markdown, skip the front matter between the --- lines and follow the body.\" \
+             The project and user folders may have other personas too.",
+            quote(&format!("{dir}/codex/agents/<persona>.toml"))
         ),
         _ => "`--agent` names it. The project's `.claude/agents/` and `~/.claude/agents/` may have their own version \
               of one, which it then gets, and others you can use."
@@ -152,6 +163,7 @@ fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
         ),
     };
     BRIEF
+        .replace("{delegation}", delegation)
         .replace("{team}", &team)
         .replace("{effort}", effort)
         .replace("{ending}", &ending)
@@ -169,12 +181,14 @@ fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
 /// Ctrl-Z would leave it stopped with nothing to resume it, so it's resumed at once (145 to 148
 /// are SIGSTOP and SIGTSTP, on macOS and Linux).
 ///
-/// `personas` is the folder corgi's are in, a Claude Code plugin, if the lead can read it there.
+/// `personas` holds the Claude Code plugin and Codex files if the lead can read them there.
 pub fn line(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
     let brief = quote(&brief(agent, worktrees, personas));
-    let plugin = personas.map_or(String::new(), |dir| format!(" --plugin-dir {}", quote(dir)));
     let start = match agent {
-        "claude" => format!("claude --append-system-prompt {brief}{plugin}"),
+        "claude" => {
+            let plugin = personas.map_or(String::new(), |dir| format!(" --plugin-dir {}", quote(dir)));
+            format!("claude --append-system-prompt {brief}{plugin}")
+        }
         // It takes no system prompt: the brief is its first message.
         "codex" => format!("codex --no-daemon {brief}' Reply with one line to say you are ready.'"),
         a => a.to_string(),
@@ -224,6 +238,7 @@ mod tests {
             for personas in [None, Some("/my state/personas")] {
                 let b = brief(a, "~/trees/", personas);
                 for left in [
+                    "delegation",
                     "worker",
                     "options",
                     "lighter",
@@ -248,6 +263,32 @@ mod tests {
     }
 
     #[test]
+    fn delegation_depends_on_the_lead_even_without_personas() {
+        for personas in [None, Some("/p")] {
+            let codex = brief("codex", "~/t", personas);
+            assert!(!codex.contains("10 seconds"));
+            for rule in [
+                "Answer quick questions and status requests directly",
+                "Delegate every work request, even a tiny edit, to visible `hc` workers only",
+                "For a single task, start one worker",
+                "Never use internal Codex subagents",
+                "Run independent tasks in parallel",
+                "Start a dependent task only after",
+                "Coordinate the work yourself",
+                "At most 4 workers at once",
+                "its own git worktree, on its own branch",
+                "Do not start other agents. Do not use hc send.",
+                "check the work itself: the diff, and the tests",
+            ] {
+                assert!(codex.contains(rule), "missing {rule} with {personas:?}");
+            }
+            let claude = brief("claude", "~/t", personas);
+            assert!(claude.contains("Do yourself what takes you less than about 10 seconds"));
+            assert!(!claude.contains("Delegate every work request"));
+        }
+    }
+
+    #[test]
     fn workers_get_the_personas_when_they_are_there() {
         let dir = Some("/my state/personas");
         let claude = brief("claude", "~/t", dir);
@@ -255,15 +296,7 @@ mod tests {
             claude.contains("--cwd <folder> claude --plugin-dir '/my state/personas' --agent <persona> \"<task>\""),
             "{claude}"
         );
-        // Codex can't load them: its worker is told which files to look for, in the same order.
-        let codex = brief("codex", "~/t", dir);
-        assert!(
-            codex.contains(
-                ".claude/agents/<persona>.md, ~/.claude/agents/<persona>.md, '/my state/personas/agents/<persona>.md'."
-            ),
-            "{codex}"
-        );
-        assert!(!codex.contains("--agent"), "{codex}");
+        assert!(!claude.contains(".codex/agents/"));
         for (agent, name) in AGENTS
             .iter()
             .flat_map(|a| crate::personas::ALL.iter().map(move |(n, _)| (a, n)))
@@ -276,7 +309,29 @@ mod tests {
             assert!(!brief(agent, "~/t", None).contains("persona"), "{agent}");
         }
         assert!(!line("claude", "~/t", None).contains("--plugin-dir"));
-        assert!(!line("codex", "~/t", dir).contains("--plugin-dir"));
+    }
+
+    #[test]
+    fn codex_workers_read_the_first_matching_persona() {
+        let codex = brief("codex", "~/t", Some("/it's/my state/personas"));
+        assert!(codex.contains(
+            "Read the first file that exists in this order: .codex/agents/<persona>.toml, \
+             .claude/agents/<persona>.md, ${CODEX_HOME:-~/.codex}/agents/<persona>.toml, \
+             ~/.claude/agents/<persona>.md, '/it'\\''s/my state/personas/codex/agents/<persona>.toml'."
+        ));
+        assert!(codex.contains("If CODEX_HOME is unset or empty, use ~/.codex"));
+        assert!(codex.contains("For TOML, follow only developer_instructions"));
+        assert!(codex.contains("For Markdown, skip the front matter between the --- lines and follow the body"));
+
+        let without = brief("codex", "~/t", None);
+        assert!(without.contains(NO_TEAM));
+        assert!(!without.contains("/agents/"));
+        assert!(!without.contains("developer_instructions"));
+        for b in [codex, without] {
+            assert!(b.contains("--cwd <folder> codex --no-daemon \"<task>\""));
+            assert!(!b.contains("--agent"));
+            assert!(!b.contains("--plugin-dir"));
+        }
     }
 
     #[test]
@@ -314,32 +369,37 @@ mod tests {
     fn the_line_survives_the_shell() {
         let dir = std::env::temp_dir().join(format!("corgi-lead-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let agent = "#!/bin/sh\nprintf '%s\\0' \"$@\"\nexit 3\n";
         for (name, text) in [
-            (
-                "claude",
-                "#!/bin/sh\nprintf '%s' \"$2\" > \"$OUT\"\necho \"$3 $4\"\nexit 3\n",
-            ),
+            ("claude", agent),
+            ("codex", agent),
             ("shell", "#!/bin/sh\necho \"shell $1\"\n"),
         ] {
             let f = dir.join(name);
             std::fs::write(&f, text).unwrap();
             std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         }
-        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
-        let out = std::process::Command::new("sh")
-            .args(["-c", &line("claude", "~/it's here", Some("/it's/my state"))])
-            .env("PATH", path)
-            .env("SHELL", dir.join("shell"))
-            .env("OUT", dir.join("brief"))
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        let got = std::fs::read_to_string(dir.join("brief")).unwrap_or_default();
+        let path = format!("{}:/bin", dir.display());
+        for personas in [None, Some("/it's/my state")] {
+            for &a in AGENTS {
+                let out = std::process::Command::new("sh")
+                    .args(["-c", &line(a, "~/it's here", personas)])
+                    .env("PATH", &path)
+                    .env("CODEX_HOME", "/leave this unexpanded")
+                    .env("SHELL", dir.join("shell"))
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .unwrap();
+                let b = brief(a, "~/it's here", personas);
+                let ready = format!("{b} Reply with one line to say you are ready.");
+                let expected = match (a, personas) {
+                    ("codex", _) => vec!["--no-daemon", &ready, "shell -l\n"],
+                    ("claude", Some(dir)) => vec!["--append-system-prompt", &b, "--plugin-dir", dir, "shell -l\n"],
+                    _ => vec!["--append-system-prompt", &b, "shell -l\n"],
+                };
+                assert_eq!(String::from_utf8(out.stdout).unwrap(), expected.join("\0"));
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(got, brief("claude", "~/it's here", Some("/it's/my state")));
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).trim(),
-            "--plugin-dir /it's/my state\nshell -l"
-        );
     }
 }

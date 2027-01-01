@@ -88,8 +88,13 @@ much to them. The e2e test file is exempt.
 
 ## Agent personas
 
-The files in `.claude/agents/` are used twice: by agents working on this repository, and by every lead agent corgi
-starts, for everyone, as they're built into it (`crates/corgi/src/personas.rs`). So:
+Edit the Markdown in `.claude/agents/`. Agents working on this repository use it, and
+`crates/corgi/src/personas.rs` embeds it in corgi. Starting either local lead automatically generates both
+the Claude Code plugin and `personas/codex/agents/<name>.toml` in corgi's state folder. Keep one source for both.
+
+Codex workers started through `hc` follow the [lookup order](docs/user/projects.md#the-workers-personas) in
+`lead.rs`. They read only `developer_instructions` or the Markdown body. Put any rules they need in the body,
+since native subagent settings and Markdown front matter don't apply to these workers.
 
 - Keep them right for any project, language and git host. What holds only for corgi goes in this file or
   `docs/dev/`, where they look for it.

@@ -51,15 +51,25 @@ Each worker takes on a persona, a file that says how it works and what it report
 
 They follow your project's own rules (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, its docs) for commits, tests, merging and releasing. If the shipper can't find how your project merges or releases, it stops and asks.
 
-Yours win over corgi's: a file of the same name in the project's `.claude/agents/`, or in `~/.claude/agents/`. Files with other names there can be used as well. See [the README](../../README.md#agent-personas) for how to change one.
+When either lead starts locally, corgi automatically generates both a Claude Code plugin and Codex TOML files from its built-in Markdown under `personas/` in the [state folder](files-and-paths.md). It installs nothing and leaves your project and user settings alone.
 
-corgi writes its own copy to its [state folder](files-and-paths.md) when it starts a lead, and starts Claude Code with that folder as a plugin, for that session only: nothing is installed. A lead has no personas from corgi when:
+**Claude Code** loads the plugin for this session only. It looks for Markdown in the project's `.claude/agents/` first, then in `~/.claude/agents/`, then in the plugin.
 
-- it's on another machine: corgi's copy is on this one;
-- the folder can't be written: corgi says so, and starts the lead;
-- it was started by an older corgi.
+**Codex** starts a separate session for each visible `hc` worker. The lead tells the worker to read the first file that exists in this order.
 
-The lead then writes such rules into each task instead.
+| Order | Where | File |
+|---|---|---|
+| 1 | Project | `.codex/agents/<persona>.toml` |
+| 2 | Project | `.claude/agents/<persona>.md` |
+| 3 | User | `$CODEX_HOME/agents/<persona>.toml` (use `~/.codex/agents/<persona>.toml` if `CODEX_HOME` is unset or empty) |
+| 4 | User | `~/.claude/agents/<persona>.md` |
+| 5 | corgi's state folder | `personas/codex/agents/<persona>.toml` |
+
+The TOML uses the native Codex subagent format. An `hc` worker reads only `developer_instructions` from it. For Markdown it skips the front matter between the `---` lines and follows the body. Settings in either file can't select the worker's model, set its effort or restrict its tools. The lead chooses the [model and effort](#the-workers-model-and-effort) when starting the worker. Limits in the text are instructions to the agent.
+
+**To override a persona**, use its name in a project or user file. For example, a project's `.claude/agents/reviewer.md` takes precedence over a user's `~/.codex/agents/reviewer.toml` even for Codex. Commit project files so workers in new worktrees have them. You can also add personas under other names. See [the README](../../README.md#agent-personas) for an example.
+
+On another machine, the lead writes the rules into each task because the generated files stay on this machine. If corgi can't refresh the selected lead's files locally, it tells you and starts the lead the same way. A problem with one format leaves the other usable. Leads already running keep their original brief.
 
 ## The workers' model and effort
 
@@ -80,10 +90,14 @@ This is for the workers. Change the lead's own as in any session, with `/model` 
 
 ## What the lead is told
 
-corgi starts the agent with a brief: as an addition to Claude Code's system prompt, or as Codex's first message. In short:
+corgi adds the brief to Claude Code's system prompt or sends it as Codex's first message. The choice of lead determines who does the work, with or without personas.
 
-- Do what takes a few seconds itself. Give anything longer to a worker, or run it in the background, so that you can always type to it. At most 4 workers at once.
-- Give each worker a [persona](#the-workers-personas).
+- **Codex** answers quick questions and status requests directly. It delegates every work request, even a tiny edit. For a single task it starts one worker. It runs independent tasks in parallel and checks each result before starting work that depends on it. It uses only `hc` workers visible in corgi. It never uses internal subagents or lets workers start more agents.
+- **Claude Code** handles work that takes a few seconds itself. It gives anything longer to a worker or runs it in the background so you can always type to it.
+
+Both leads coordinate the work, ask you for clarification when needed and follow these rules.
+
+- Run at most 4 workers at once. Give each worker a [persona](#the-workers-personas) when available.
 - Give each worker that edits code its own git worktree and branch, under `worktrees.directory` ([configuration](configuration.md)). A worktree has only what's committed.
 - Check a worker's work (the diff, the tests) before reporting it.
 - Report each task as what you asked, what came of it, and what you should do now.
