@@ -324,6 +324,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "corgi-supervisor"
+version = "0.2.14"
+dependencies = [
+ "anyhow",
+ "clap",
+ "corgi-tasks",
+ "getrandom 0.3.4",
+ "hc-proto",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "corgi-tasks"
 version = "0.2.14"
 dependencies = [
@@ -338,11 +353,15 @@ version = "0.2.14"
 dependencies = [
  "anyhow",
  "clap",
+ "corgi-store",
+ "corgi-supervisor",
+ "corgi-tasks",
  "corgi-vt",
  "crossterm",
  "hc-proto",
  "libc",
  "ratatui",
+ "rustix",
  "serde",
  "serde_ignored",
  "serde_json",

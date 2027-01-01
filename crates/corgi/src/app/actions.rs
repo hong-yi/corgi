@@ -399,6 +399,8 @@ impl App {
                 self.choose_worktree();
                 return;
             }
+            Action::ProjectCompose => return self.open_project(false),
+            Action::ProjectInbox => return self.open_project(true),
             Action::ChooseMachine => {
                 self.choose_machine(None);
                 return;
@@ -732,6 +734,7 @@ impl App {
             Target::Workspace(ws) => (ws, None, None),
             Target::Window { ws, win } => (ws, Some(win), None),
             Target::Pane { ws, win, pane } => (ws, Some(win), Some(pane)),
+            Target::Managed { project, task } => return self.show_project_task(project, task),
             Target::Worker { addr, .. } => return self.peek(&addr),
         };
         if let Some(s) = self.doc.workspace_mut(&ws) {
@@ -774,7 +777,9 @@ impl App {
 
     /// Every agent's row, in the tree's order (the sidebar's bottom part).
     pub(super) fn tree_agents(&self) -> Vec<crate::tree::Row> {
-        self.with_tree(crate::tree::agents)
+        let mut rows = self.with_tree(crate::tree::agents);
+        self.managed.add_agents(&mut rows);
+        rows
     }
 
     /// The sidebar's agents list: every pane that reports a status (with `agents_show =
@@ -796,6 +801,11 @@ impl App {
             .enumerate()
             .filter(|(_, row)| keep(row.state))
             .filter_map(|(order, row)| match &row.target {
+                Some(crate::tree::Target::Managed { .. }) => Some(crate::sidebar::AgentRow {
+                    order,
+                    row,
+                    ..Default::default()
+                }),
                 Some(crate::tree::Target::Pane { ws, win, pane }) => Some(crate::sidebar::AgentRow {
                     ws: ws.clone(),
                     win: win.clone(),

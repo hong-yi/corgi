@@ -116,7 +116,7 @@ impl App {
         match Pane::new(addr.clone(), (inner.width.max(1), inner.height.max(1))) {
             Ok(mut p) => {
                 p.attach(&self.client, self.display.as_ref(), false, self.out.clone());
-                p.focus(true);
+                p.focus(!matches!(self.mode, Mode::Managed(_)));
                 self.panes.insert(addr.clone(), p);
             }
             Err(e) => {
@@ -136,7 +136,10 @@ impl App {
             toggle: ask.toggle,
             peek: false,
         });
-        self.mode = Mode::Popup;
+        // A delayed launch stays behind the project until the user leaves it.
+        if !matches!(self.mode, Mode::Managed(_)) {
+            self.mode = Mode::Popup;
+        }
         // It ended before it was shown.
         if let Some(t) = self.terminals.get(&addr).filter(|t| !t.is_live()) {
             let code = t.exit_code;

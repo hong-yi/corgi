@@ -201,6 +201,20 @@ fn tmux_rows() -> Vec<Row> {
         ("prefix", "M", "choose-machine", false, Some((s, "M", "machines"))),
         (
             "prefix",
+            "i",
+            "project-compose",
+            false,
+            Some((s, "i", "project draft (fake)")),
+        ),
+        (
+            "prefix",
+            "I",
+            "project-inbox",
+            false,
+            Some((s, "I", "project inbox (fake)")),
+        ),
+        (
+            "prefix",
             "$",
             "rename-workspace",
             false,
@@ -348,6 +362,20 @@ fn herdr_rows() -> Vec<Row> {
             Some((s, "N", "new workspace…")),
         ),
         ("prefix", "M", "choose-machine", false, Some((s, "M", "machines"))),
+        (
+            "prefix",
+            "i",
+            "project-compose",
+            false,
+            Some((s, "i", "project draft (fake)")),
+        ),
+        (
+            "prefix",
+            "I",
+            "project-inbox",
+            false,
+            Some((s, "I", "project inbox (fake)")),
+        ),
         (
             "prefix",
             "W",

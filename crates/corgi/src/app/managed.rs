@@ -1,0 +1,642 @@
+//! Opt-in intake for local fake projects. The overlay owns input, but project
+//! drafts, pending receipts and inboxes outlive it. Only App::handle applies IO results.
+
+mod connection;
+mod draft;
+mod inbox;
+mod storage;
+mod view;
+
+use super::{App, Conn, Mode, Msg};
+use connection::{Binding, Choices, Opened, Remote, Writer};
+use corgi_tasks::{Command, ProjectId, Reply, Snapshot, TaskId, TaskState};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use draft::Book;
+use inbox::Inbox;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+use storage::Lease;
+use tokio::sync::watch;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    Compose,
+    Inbox { back: bool },
+}
+
+#[derive(Default)]
+enum Entry {
+    #[default]
+    Loading,
+    Error(String),
+    Choose(Choices),
+    Open(ProjectId),
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    generation: u64,
+    prefix: bool,
+    opening: Option<tokio::task::AbortHandle>,
+    core: Option<String>,
+    lease: Option<Arc<Lease>>,
+    entry: Entry,
+    sessions: BTreeMap<ProjectId, Session>,
+}
+
+pub struct Update(Change);
+
+enum Change {
+    Opened(u64, String, Binding, Result<Opened, String>),
+    Written(ProjectId, Option<u64>, Option<String>),
+    Reply(ProjectId, Option<u64>, Result<Reply, String>),
+    Snapshot(ProjectId, Result<Snapshot, String>),
+}
+
+struct Session {
+    remote: Remote,
+    id: ProjectId,
+    book: Book,
+    writer: Writer,
+    inbox: Inbox,
+    wake: watch::Sender<Option<hc_proto::Client>>,
+    sending: bool,
+    controlling: bool,
+    retry: Option<String>,
+    disk_error: Option<String>,
+    offline: Option<String>,
+    notice: String,
+}
+
+impl Session {
+    fn start(remote: Remote, snapshot: Snapshot, lease: Arc<Lease>, book: Book) -> Self {
+        let id = snapshot.project.id;
+        let writer = remote.writer(id, lease);
+        let wake = remote.follow(snapshot.project.clone(), snapshot.cursor);
+        let mut s = Self {
+            remote,
+            id,
+            writer,
+            wake,
+            book,
+            inbox: Inbox::default(),
+            sending: false,
+            controlling: false,
+            retry: None,
+            disk_error: None,
+            offline: None,
+            notice: String::new(),
+        };
+        s.apply(snapshot);
+        s
+    }
+
+    fn apply(&mut self, snapshot: Snapshot) {
+        if snapshot.cursor < self.book.cursor {
+            return;
+        }
+        self.offline = None;
+        self.book.cursor = snapshot.cursor;
+        self.inbox.apply(snapshot);
+        self.persist();
+    }
+
+    fn persist(&self) {
+        // Coalesce edits while a write is in flight. Every later version contains the
+        // same pending payload until a matching receipt or an explicit correction.
+        self.writer.tx.send_replace(Some(self.book.clone()));
+    }
+
+    fn written(&mut self, revision: Option<u64>, error: Option<String>) {
+        self.disk_error = error;
+        if self.disk_error.is_none()
+            && self.offline.is_none()
+            && !self.sending
+            && self.retry.is_none()
+            && let Some(n) = revision
+            && let Some(command) = self.book.submit(self.id, n)
+        {
+            self.sending = true;
+            self.remote.send(self.id, revision, command);
+        }
+    }
+
+    fn reply(&mut self, revision: Option<u64>, reply: Result<Reply, String>) {
+        let Some(n) = revision else {
+            self.controlling = false;
+            self.notice = match reply {
+                Ok(Reply::Ok) => "Action saved".into(),
+                Ok(Reply::Error { message }) | Err(message) => message,
+                _ => "Unexpected action reply".into(),
+            };
+            self.wake.send_modify(|_| {});
+            return;
+        };
+        if self.book.ready() != Some(n) {
+            return;
+        }
+        self.sending = false;
+        match reply {
+            Ok(Reply::Saved { request, task }) => {
+                self.book.saved(n);
+                self.notice = match task {
+                    Some(t) => format!("Saved R{} · T{} queued", request.0, t.0),
+                    None => format!("Saved R{} · queued for lead", request.0),
+                };
+                self.persist();
+                self.wake.send_modify(|_| {});
+            }
+            Ok(Reply::Error { message }) => {
+                if let Some(p) = &mut self.book.pending {
+                    p.rejected = Some(message);
+                }
+                self.persist();
+            }
+            // A lost receipt may already be committed. Only retry the identical payload.
+            Err(message) => self.retry = Some(message),
+            _ => self.retry = Some("Missing receipt".into()),
+        }
+    }
+
+    fn compose(&mut self, k: KeyEvent) -> Result<(), &'static str> {
+        let ctrl = k.modifiers == KeyModifiers::CONTROL;
+        match k.code {
+            KeyCode::Char('s') if ctrl => {
+                self.book.queue()?;
+                self.notice.clear();
+            }
+            KeyCode::Char('r') if ctrl && !self.sending && self.book.correction.is_none() => {
+                self.retry = None;
+                if let Some(p) = &mut self.book.pending {
+                    p.rejected = None;
+                }
+            }
+            KeyCode::Char('e') if ctrl => self.book.correct(),
+            KeyCode::Char('p' | 'n') if ctrl => self.book.recall(k.code == KeyCode::Char('p')),
+            _ if !self.book.editor_mut().key(k)? => return Ok(()),
+            _ => {}
+        }
+        self.persist();
+        Ok(())
+    }
+
+    fn inbox_key(&mut self, k: KeyEvent) {
+        if !k.modifiers.is_empty() {
+            return;
+        }
+        match k.code {
+            KeyCode::Up | KeyCode::Char('k') => self.inbox.step(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.inbox.step(1),
+            KeyCode::PageUp => self.inbox.scroll = self.inbox.scroll.saturating_sub(3),
+            KeyCode::PageDown => self.inbox.scroll = self.inbox.scroll.saturating_add(3),
+            KeyCode::Char('n') => self.inbox.next_attention(),
+            KeyCode::Char(c) if !self.controlling && self.offline.is_none() => {
+                if let Some(cmd) = self.inbox.action(c) {
+                    self.controlling = true;
+                    self.notice = "Sending…".into();
+                    self.remote.send(self.id, None, cmd);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl State {
+    fn active(&mut self) -> Option<&mut Session> {
+        let Entry::Open(id) = self.entry else { return None };
+        self.sessions.get_mut(&id)
+    }
+
+    pub(super) fn paste(&mut self, page: Page, text: &str) {
+        self.prefix = false;
+        if page == Page::Compose
+            && let Some(s) = self.active()
+        {
+            match s.book.editor_mut().insert(text) {
+                Ok(()) => s.persist(),
+                Err(e) => s.notice = e.into(),
+            }
+        }
+    }
+
+    pub(super) fn reconnect(&mut self, client: Option<&hc_proto::Client>) {
+        for s in self.sessions.values_mut() {
+            s.remote.client = client.filter(|c| c.hello().core.id == s.remote.core).cloned();
+            s.wake.send_replace(s.remote.client.clone());
+            s.offline = Some(
+                if s.remote.client.is_some() || client.is_none() {
+                    "Reconnecting…"
+                } else {
+                    "Core identity changed"
+                }
+                .into(),
+            );
+            s.inbox.confirm = None;
+        }
+    }
+
+    pub(super) async fn flush(self) -> anyhow::Result<()> {
+        let mut result = Ok(());
+        for s in self.sessions.into_values() {
+            drop(s.writer.tx);
+            result = result.and(s.writer.task.await?);
+        }
+        result
+    }
+
+    pub(super) fn add_agents(&self, rows: &mut Vec<crate::tree::Row>) {
+        use crate::status::Agent;
+        use crate::tree::{Row, Target};
+        if self.sessions.is_empty() {
+            return;
+        }
+        let mut terminals = HashSet::new();
+        let mut managed = Vec::new();
+        for s in self.sessions.values() {
+            for r in s.inbox.rows() {
+                let Some(t) = r.task else { continue };
+                if let Some(addr) = &t.terminal {
+                    terminals.insert(addr);
+                }
+                if !r.needs_you() {
+                    continue;
+                }
+                let status = match t.state {
+                    TaskState::Blocked { .. } => "blocked",
+                    TaskState::Unknown { .. } => "unknown",
+                    _ => "unread",
+                };
+                managed.push(Row {
+                    target: Some(Target::Managed {
+                        project: s.id,
+                        task: t.id,
+                    }),
+                    state: Some(if t.unread { Agent::Done } else { Agent::Blocked }),
+                    summary: format!("T{} {status}", t.id.0),
+                    workspace: format!("P{}", s.id.0),
+                    agent: "Fake".into(),
+                    ..Row::default()
+                });
+            }
+        }
+        rows.retain(|row| match &row.target {
+            Some(Target::Worker { addr, .. } | Target::Pane { pane: addr, .. }) => !terminals.contains(addr),
+            _ => true,
+        });
+        rows.extend(managed);
+    }
+}
+
+impl App {
+    fn project_binding(&self) -> Result<Binding, String> {
+        let s = self.doc.workspace(&self.view).ok_or("No workspace")?;
+        if !cfg!(unix)
+            || s.machine.is_some()
+            || s.windows
+                .iter()
+                .flat_map(|w| w.root.panes())
+                .any(|a| crate::machines::of(a).is_some())
+        {
+            return Err("Managed projects require a local Unix workspace".into());
+        }
+        let core = &self.client.hello().core.id;
+        if self.conn != Conn::Up || core.trim().is_empty() || self.managed.core.as_ref().is_some_and(|id| core != id) {
+            return Err("No matching local core identity".into());
+        }
+        Ok(Binding {
+            workspace: s.id.clone(),
+            folder: self.live_folder(s),
+            name: self.ws_label(s),
+        })
+    }
+
+    fn project_remote(&self) -> Remote {
+        Remote {
+            client: Some(self.client.clone()),
+            core: self.client.hello().core.id.clone(),
+            out: self.out.clone(),
+        }
+    }
+
+    pub(super) fn open_project(&mut self, inbox: bool) {
+        self.sidebar_focus = None;
+        self.mode = Mode::Managed(if inbox {
+            Page::Inbox { back: false }
+        } else {
+            Page::Compose
+        });
+        self.sync();
+        self.discover(None);
+    }
+
+    fn discover(&mut self, choice: Option<(String, Command)>) {
+        let binding = match self.project_binding() {
+            Ok(b) => b,
+            Err(e) => {
+                self.managed.entry = Entry::Error(e);
+                return;
+            }
+        };
+        if choice.is_some()
+            && let Entry::Choose(list) = &self.managed.entry
+            && (list.binding.workspace != binding.workspace || list.binding.folder != binding.folder)
+        {
+            self.managed.entry = Entry::Error("Workspace changed · reopen project".into());
+            return;
+        }
+        self.managed.entry = Entry::Loading;
+        self.managed.generation += 1;
+        let generation = self.managed.generation;
+        let remote = self.project_remote();
+        let base = crate::paths::state_dir();
+        let lease = self.managed.lease.clone();
+        let opening = tokio::spawn(async move {
+            let opened = remote
+                .open(binding.clone(), choice, lease, base)
+                .await
+                .map_err(|e| e.to_string());
+            remote.post(Change::Opened(generation, remote.core.clone(), binding, opened));
+        });
+        self.managed.opening = Some(opening.abort_handle());
+    }
+
+    pub(super) fn show_project_task(&mut self, project: ProjectId, task: TaskId) {
+        if let Err(e) = self.project_binding() {
+            self.notify(e);
+            return;
+        }
+        let Some(s) = self.managed.sessions.get_mut(&project) else {
+            return;
+        };
+        s.inbox.select_task(task);
+        self.managed.entry = Entry::Open(project);
+        self.sidebar_focus = None;
+        self.mode = Mode::Managed(Page::Inbox { back: false });
+        self.sync();
+    }
+
+    pub(super) fn managed_update(&mut self, update: Update) -> bool {
+        let state = &mut self.managed;
+        match update.0 {
+            Change::Opened(generation, core, binding, result) => {
+                if state.generation != generation || !matches!(self.mode, Mode::Managed(_)) {
+                    return false;
+                }
+                state.opening = None;
+                if core != self.client.hello().core.id
+                    || !self
+                        .project_binding()
+                        .is_ok_and(|b| b.workspace == binding.workspace && b.folder == binding.folder)
+                {
+                    self.managed.entry = Entry::Error("Workspace changed · reopen project".into());
+                    return true;
+                }
+                let remote = self.project_remote();
+                let state = &mut self.managed;
+                state.entry = match result {
+                    Err(e) => Entry::Error(e),
+                    Ok(Opened::Choose(list)) => Entry::Choose(list),
+                    Ok(Opened::Ready(snap, lease, book)) => {
+                        let id = snap.project.id;
+                        state.core = Some(remote.core.clone());
+                        state.lease = Some(lease.clone());
+                        if let Some(s) = state.sessions.get_mut(&id) {
+                            s.apply(snap);
+                        } else {
+                            state.sessions.insert(id, Session::start(remote, snap, lease, *book));
+                        }
+                        Entry::Open(id)
+                    }
+                };
+            }
+            Change::Written(id, revision, error) => {
+                let Some(s) = state.sessions.get_mut(&id) else {
+                    return false;
+                };
+                let redraw = error.is_some() || s.disk_error.is_some() || revision.is_some() && !s.sending;
+                s.written(revision, error);
+                return redraw;
+            }
+            Change::Reply(id, revision, result) => {
+                if let Some(s) = state.sessions.get_mut(&id) {
+                    s.reply(revision, result);
+                }
+            }
+            Change::Snapshot(id, result) => {
+                let Some(s) = state.sessions.get_mut(&id) else {
+                    return false;
+                };
+                if s.remote.client.is_none() {
+                    return false;
+                }
+                match result {
+                    Ok(snap) => s.apply(snap),
+                    Err(e) => {
+                        s.offline = Some(e);
+                        s.inbox.confirm = None;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    pub(super) fn project_key(&mut self, page: Page, k: KeyEvent) {
+        self.mode = Mode::Managed(page);
+        // The prefix permits detach and project navigation only. Even user-defined
+        // root or prefix bindings must never forward draft keys to the terminal.
+        if std::mem::take(&mut self.managed.prefix) {
+            match self.keymap.lookup("prefix", &k).map(|b| &b.action) {
+                Some(super::Action::Detach) => self.quit = true,
+                Some(super::Action::ProjectCompose) => self.mode = Mode::Managed(Page::Compose),
+                Some(super::Action::ProjectInbox) => {
+                    self.mode = Mode::Managed(Page::Inbox {
+                        back: page == Page::Compose,
+                    })
+                }
+                _ => {}
+            }
+            if let Some(s) = self.managed.active() {
+                s.inbox.confirm = None;
+            }
+            return;
+        }
+        if self.keymap.prefix.matches(&k)
+            && k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && !matches!(k.code, KeyCode::Char('s' | 'r' | 'e' | 'p' | 'n'))
+        {
+            self.managed.prefix = true;
+            return;
+        }
+        if k.code == KeyCode::Esc {
+            if let Some(s) = self.managed.active() {
+                if s.inbox.confirm.take().is_some() {
+                    return;
+                }
+                if page == (Page::Inbox { back: true }) {
+                    self.mode = Mode::Managed(Page::Compose);
+                    return;
+                }
+            }
+            self.managed.generation += 1;
+            if let Some(job) = self.managed.opening.take() {
+                job.abort();
+            }
+            self.mode = if let Some(p) = &self.popup {
+                if let Some(pane) = self.panes.get_mut(&p.addr) {
+                    pane.focus(self.host_focus);
+                }
+                Mode::Popup
+            } else {
+                Mode::Normal
+            };
+            self.sync();
+            return;
+        }
+        if !view::fits(self.screen) {
+            return;
+        }
+        match &mut self.managed.entry {
+            Entry::Choose(list) if k.modifiers.is_empty() => match k.code {
+                KeyCode::Up => list.at = list.at.saturating_sub(1),
+                KeyCode::Down => list.at = (list.at + 1).min(list.projects.len().saturating_sub(1)),
+                KeyCode::Char('n') | KeyCode::Enter => {
+                    if let Some(cmd) = list.command(k.code == KeyCode::Char('n')) {
+                        let root = list.root.clone();
+                        self.discover(Some((root, cmd)));
+                    }
+                }
+                _ => {}
+            },
+            Entry::Open(_) => {
+                let Some(s) = self.managed.active() else { return };
+                if k.code == KeyCode::Tab && k.modifiers.is_empty() {
+                    s.inbox.confirm = None;
+                    self.mode = Mode::Managed(match page {
+                        Page::Compose => Page::Inbox { back: true },
+                        Page::Inbox { .. } => Page::Compose,
+                    });
+                } else if page == Page::Compose {
+                    if let Err(e) = s.compose(k) {
+                        s.notice = e.into();
+                    }
+                } else {
+                    s.inbox_key(k);
+                }
+            }
+            Entry::Error(_) if k.code == KeyCode::Enter => self.discover(None),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use corgi_tasks::RequestId;
+
+    #[tokio::test]
+    async fn pending_write_reply_and_detach_keep_the_latest_revision() {
+        let dir = std::env::temp_dir().join(format!(
+            "corgi-receipt-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+        ));
+        let lease = Arc::new(Lease::acquire(&dir, "test", None).unwrap());
+        let snap = inbox::fixture();
+        let id = snap.project.id;
+        let (out, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let remote = Remote {
+            core: "test".into(),
+            client: None,
+            out,
+        };
+        let writer = remote.writer(id, lease.clone());
+        let (wake, _) = watch::channel(None);
+        let mut state = State {
+            entry: Entry::Open(id),
+            ..State::default()
+        };
+        let mut session = Session {
+            id,
+            remote,
+            writer,
+            wake,
+            book: lease.load(id).unwrap(),
+            inbox: Inbox::default(),
+            sending: false,
+            controlling: false,
+            retry: None,
+            disk_error: None,
+            offline: None,
+            notice: String::new(),
+        };
+        session.inbox.apply(snap);
+        state.sessions.insert(id, session);
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        state.paste(Page::Compose, "one");
+        let s = state.active().unwrap();
+        s.compose(ctrl('s')).unwrap();
+        s.written(Some(1), Some("no space".into()));
+        assert!(!s.sending);
+        state.paste(Page::Inbox { back: true }, "ignored");
+        state.paste(Page::Compose, "two\r\n雪");
+        let s = state.active().unwrap();
+        s.compose(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)).unwrap();
+        let Some(Msg::Managed(update)) = rx.recv().await else {
+            panic!("missing disk result")
+        };
+        assert!(matches!(update.0, Change::Written(_, Some(1), None)));
+        let original = lease.load(id).unwrap().submit(id, 1).unwrap();
+        assert_eq!(s.book.submit(id, 1), Some(original.clone()));
+        s.sending = true;
+        s.reply(Some(1), Err("timeout".into()));
+        assert!(s.book.pending.is_some());
+        s.compose(ctrl('r')).unwrap();
+        assert_eq!(s.book.submit(id, 1), Some(original));
+        s.reply(
+            Some(1),
+            Ok(Reply::Saved {
+                request: RequestId(1),
+                task: None,
+            }),
+        );
+        assert_eq!(s.notice, "Saved R1 · queued for lead");
+        assert_eq!((&*s.book.draft.text, s.book.draft.at), ("two\n雪", 4));
+        s.compose(ctrl('s')).unwrap();
+        state.reconnect(None);
+        state.paste(Page::Compose, "three");
+        let s = state.active().unwrap();
+        s.written(Some(2), None);
+        assert!(!s.sending);
+        state.active().unwrap().apply(inbox::fixture());
+        let s = state.active().unwrap();
+        s.reply(
+            Some(1),
+            Ok(Reply::Saved {
+                request: RequestId(1),
+                task: None,
+            }),
+        );
+        assert_eq!(s.book.ready(), Some(2));
+        s.reply(
+            Some(2),
+            Ok(Reply::Error {
+                message: "queue full".into(),
+            }),
+        );
+        let mut rows = Vec::new();
+        state.add_agents(&mut rows);
+        assert!(matches!(
+            rows[0].target,
+            Some(crate::tree::Target::Managed { task: TaskId(12), .. })
+        ));
+        state.flush().await.unwrap();
+        let b = lease.load(id).unwrap();
+        assert_eq!(b.rejected(), Some("queue full"));
+        assert_eq!(b.pending.unwrap().draft.text, "two\n雪");
+        assert_eq!((&*b.draft.text, b.draft.at), ("three", 5));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -262,7 +262,7 @@ impl App {
             f.render_widget(Paragraph::new(msg).style(Style::new().fg(theme.muted)), body);
         }
         // A popup over the panes (and under any dialog).
-        if self.popup.is_some() {
+        if self.popup.is_some() && !matches!(self.mode, Mode::Managed(_)) {
             self.draw_popup(f);
         }
         match &self.mode {
@@ -340,6 +340,13 @@ impl App {
             }
             Mode::Menu(m, _) => m.render(self.screen, f.buffer_mut(), &theme),
             Mode::Copy(..) => self.draw_copy(f, &rects),
+            Mode::Managed(page) => {
+                if let Some(c) = self.managed.render(*page, self.screen, f.buffer_mut(), &theme)
+                    && self.host_focus
+                {
+                    f.set_cursor_position(c);
+                }
+            }
             Mode::Popup => {}
             Mode::Worktrees(_) => {
                 let Mode::Worktrees(mut sh) = std::mem::replace(&mut self.mode, Mode::Normal) else {
@@ -529,6 +536,8 @@ impl App {
             Mode::Keys(_) => (m.keys.clone(), t.mode_dialog),
             Mode::Menu(..) => (m.menu.clone(), t.mode_dialog),
             Mode::Copy(..) => (m.copy.clone(), t.mode_prefix),
+            Mode::Managed(super::managed::Page::Compose) => (m.compose.clone(), t.mode_dialog),
+            Mode::Managed(_) => (m.inbox.clone(), t.mode_dialog),
             Mode::Popup => (m.popup.clone(), t.mode_dialog),
             Mode::Worktrees(_) | Mode::Machines(_) => (m.choose.clone(), t.mode_dialog),
             Mode::Dialog(d) => {

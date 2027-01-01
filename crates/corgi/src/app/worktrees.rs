@@ -41,6 +41,7 @@ impl App {
         machine: Option<String>,
     ) {
         match r {
+            Ok(_) if matches!(self.mode, Mode::Managed(_)) => {}
             Ok(list) => {
                 let at = list
                     .iter()

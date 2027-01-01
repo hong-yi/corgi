@@ -140,6 +140,8 @@ pub enum Action {
     ChooseWorktree,
     /// Other machines: their lines, to add, connect, rename and remove.
     ChooseMachine,
+    ProjectCompose,
+    ProjectInbox,
     /// Do something to a machine (by name; else the current workspace's).
     Machine(MachineVerb, Option<String>),
     /// Use another key table until Esc (`switch-client -T resize`).
@@ -247,6 +249,8 @@ pub const NAMES: &[&str] = &[
     "previous-pane",
     "previous-window",
     "previous-workspace",
+    "project-compose",
+    "project-inbox",
     "rename-branch",
     "rename-pane",
     "run-shell",
@@ -593,6 +597,8 @@ pub fn parse(line: &str) -> Result<Action, String> {
         "edit-scrollback" => Action::EditScrollback,
         "paste-image" => Action::PasteImage,
         "choose-worktree" | "worktrees" => Action::ChooseWorktree,
+        "project-compose" => Action::ProjectCompose,
+        "project-inbox" => Action::ProjectInbox,
         "choose-machine" | "machines" => Action::ChooseMachine,
         "machine" => {
             let a = a("", "")?;
@@ -746,6 +752,13 @@ mod tests {
             Action::RenamePane(Some("build".into()))
         );
         assert_eq!(parse("rename-pane").unwrap(), Action::RenamePane(None));
+    }
+
+    #[test]
+    fn managed_projects() {
+        assert_eq!(parse("project-compose").unwrap(), Action::ProjectCompose);
+        assert_eq!(parse("project-inbox").unwrap(), Action::ProjectInbox);
+        assert_eq!(complete("project-"), ["project-compose", "project-inbox"]);
     }
 
     #[test]

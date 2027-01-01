@@ -59,6 +59,9 @@ crates/
   hc-proto/   wire framing, JSON-RPC types (Deserialize), client, events reducer. No UI deps.
   corgi-vt/  emulator wrapper: feed bytes, read cells/cursor/title, encode keys+mouse, search, replies.
   corgi/     binary: config, model, layout, input, ui, modals, usage, persistence.
+  corgi-tasks/       managed project commands, replies, events and store interface.
+  corgi-store/       SQLite intake, attempt transitions and reservations.
+  corgi-supervisor/  local Unix IPC, dispatch, recovery and fake runners.
 ```
 
 Code rules, adopted from herdr-core:
@@ -402,6 +405,12 @@ layouts.
   - [ ] Personas for a lead on another machine: the folder is written on this one only.
   - [ ] Your own brief, and the number of workers, from the config.
   - [ ] Help merging workers' branches and removing their worktrees.
+
+- [x] [Managed projects](user/projects.md#managed-projects), Phase 1. Local Unix only, off by default, fake jobs only.
+  - [x] `corgi task`, `C-b i` (composer) and `C-b I` (inbox) share a supervisor that checks core identity. SQLite saves each request and event together. Retries with the same caller, key and payload return one receipt.
+  - [x] One lead and four direct workers per project, 64 pending requests, 16 KiB each. One managed core per state directory with ten outstanding attempts. Ambiguous launches keep their slots until reconciled.
+  - [x] Isolated PTYs cover saturation, draft and cursor recovery, explicit approval, unread reports, two clients, core and supervisor restarts and input isolation.
+  - [ ] Later work includes host-wide capacity, scoped real providers, task dependencies, worktree leases and verification of results.
 
 ### M9: Hardening and release
 

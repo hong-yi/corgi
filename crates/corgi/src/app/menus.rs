@@ -57,6 +57,8 @@ fn workspace_section(branch: bool) -> Section {
             ('P', "new project with a lead agent…", "dialog new-project"),
             ('$', "rename workspace…", "rename-workspace"),
             ('X', "close workspace", "kill-workspace"),
+            ('i', "managed draft (local fake)…", "project-compose"),
+            ('I', "project inbox (local fake)…", "project-inbox"),
         ],
     );
     if branch {
@@ -156,6 +158,7 @@ impl App {
                 format!("{} · {}", win_label(ws, win), ws_label(ws)),
                 vec![window_section(), workspace_section(branch(ws))],
             ),
+            Target::Managed { .. } => return self.go(t),
             Target::Repo(key) => (crate::tree::last_part(key), vec![repo_section()]),
             Target::Workspace(ws) => (ws_label(ws), vec![workspace_section(branch(ws))]),
             Target::Machine(m) if m.is_empty() => (

@@ -1,0 +1,244 @@
+//! The snapshot owns the rows. Replay invalidates it without generating duplicate
+//! reports, changing the selected task or acknowledging anything on the user's behalf.
+
+use corgi_tasks::{
+    Command, Cursor, Event, Fake, RequestId, RequestState, RequestView, Snapshot, TaskId, TaskState, TaskView,
+};
+
+pub(super) fn replay(after: Cursor, events: &[Event], cursor: Cursor) -> anyhow::Result<bool> {
+    // A cursor can skip numbers. A duplicate or reordered event is already covered by
+    // the next consistent snapshot, so only the greatest unseen sequence matters.
+    let high = events.iter().map(|e| e.cursor).max().unwrap_or(after).max(after);
+    anyhow::ensure!(high == cursor.max(after), "inconsistent project event cursor");
+    Ok(high > after)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct RowId(pub RequestId, pub Option<TaskId>);
+
+#[derive(Clone, Copy)]
+pub(super) struct Row<'a> {
+    pub request: &'a RequestView,
+    pub task: Option<&'a TaskView>,
+}
+
+impl Row<'_> {
+    pub fn id(self) -> RowId {
+        RowId(self.request.id, self.task.map(|t| t.id))
+    }
+
+    pub fn needs_you(self) -> bool {
+        self.task
+            .is_some_and(|t| t.unread || matches!(t.state, TaskState::Blocked { .. } | TaskState::Unknown { .. }))
+    }
+
+    pub fn label(self) -> String {
+        let r = self.request;
+        let mut label = format!("R{} {:?}", r.id.0, r.state);
+        if let Some(t) = self.task {
+            let state = match t.state {
+                TaskState::Blocked { .. } => "Blocked".into(),
+                TaskState::Unknown { .. } => "Unknown".into(),
+                _ => format!("{:?}", t.state),
+            };
+            label.push_str(&format!(" · T{} {state}", t.id.0));
+            if t.unread {
+                label.push_str(" · unread");
+            }
+        }
+        label
+    }
+
+    pub fn command(self, key: char) -> Option<Command> {
+        let r = self.request;
+        if key == 'x'
+            && matches!(
+                r.state,
+                RequestState::Queued | RequestState::Planning | RequestState::Dispatched
+            )
+        {
+            return Some(Command::Cancel { request: r.id });
+        }
+        let t = self.task?;
+        let attempt = t.attempt?;
+        match key {
+            'a' if t.fake == Fake::Approval
+                && matches!(&t.state, TaskState::Blocked { action, reason } if !action.is_empty() && !reason.is_empty()) =>
+            {
+                Some(Command::Approve { attempt })
+            }
+            'l' if t.fake == Fake::Hold && t.state == TaskState::Running => Some(Command::Release { attempt }),
+            'r' if t.unread && t.report.is_some() => Some(Command::MarkRead { attempt }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Inbox {
+    pub snapshot: Option<Snapshot>,
+    pub selected: Option<RowId>,
+    pub scroll: usize,
+    pub confirm: Option<Command>,
+}
+
+impl Inbox {
+    pub fn rows(&self) -> impl Iterator<Item = Row<'_>> {
+        self.snapshot.iter().flat_map(|s| s.requests.iter()).flat_map(|r| {
+            (0..r.tasks.len().max(1)).map(move |i| Row {
+                request: r,
+                task: r.tasks.get(i),
+            })
+        })
+    }
+
+    pub fn current(&self) -> Option<Row<'_>> {
+        self.rows().find(|r| Some(r.id()) == self.selected)
+    }
+
+    pub fn apply(&mut self, s: Snapshot) {
+        let old = self.snapshot.replace(s);
+        let row = self
+            .current()
+            .or_else(|| self.rows().find(|r| Some(r.request.id) == self.selected.map(|id| id.0)))
+            .or_else(|| self.rows().find(|r| r.needs_you()))
+            .or_else(|| self.rows().next());
+        let id = row.map(Row::id);
+        let before = old
+            .as_ref()
+            .and_then(|s| s.requests.iter().find(|r| Some(r.id) == self.selected.map(|id| id.0)));
+        if self.selected != id || before != row.map(|r| r.request) {
+            self.select(id);
+        }
+    }
+
+    pub fn select(&mut self, id: Option<RowId>) {
+        self.selected = id;
+        self.scroll = 0;
+        self.confirm = None;
+    }
+
+    pub fn step(&mut self, delta: isize) {
+        let i = self.rows().position(|r| Some(r.id()) == self.selected).unwrap_or(0);
+        let next = self.rows().nth(i.saturating_add_signed(delta)).map(Row::id);
+        if next.is_some() {
+            self.select(next);
+        }
+    }
+
+    pub fn next_attention(&mut self) {
+        let mut needs = self.rows().filter(|r| r.needs_you()).map(Row::id);
+        let first = needs.next();
+        let next = if first == self.selected {
+            needs.next()
+        } else {
+            needs.find(|id| Some(*id) == self.selected).and_then(|_| needs.next())
+        };
+        drop(needs);
+        if first.is_some() {
+            self.select(next.or(first));
+        }
+    }
+
+    pub fn select_task(&mut self, task: TaskId) {
+        let id = self.rows().find(|r| r.id().1 == Some(task)).map(Row::id);
+        self.select(id);
+    }
+
+    pub fn action(&mut self, key: char) -> Option<Command> {
+        let pending = self.confirm.take();
+        let row = self.current()?;
+        if key == 'y' {
+            return pending
+                .filter(|cmd| row.command('a').as_ref() == Some(cmd) || row.command('x').as_ref() == Some(cmd));
+        }
+        let cmd = row.command(key)?;
+        if matches!(cmd, Command::Approve { .. } | Command::Cancel { .. }) {
+            self.confirm = Some(cmd);
+            None
+        } else {
+            Some(cmd)
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn fixture() -> Snapshot {
+    use corgi_tasks::{AttemptId, Project, ProjectId, Route};
+    Snapshot {
+        project: Project {
+            id: ProjectId(4),
+            name: "Shop".into(),
+            root: "/shop".into(),
+            workspaces: vec!["s1".into()],
+        },
+        cursor: Cursor(7),
+        requests: vec![RequestView {
+            id: RequestId(2),
+            text: "review".into(),
+            state: RequestState::Dispatched,
+            route: Route::Direct,
+            tasks: vec![TaskView {
+                id: TaskId(12),
+                fake: Fake::Approval,
+                state: TaskState::Blocked {
+                    reason: "permission".into(),
+                    action: "finish fake review".into(),
+                },
+                attempt: Some(AttemptId(9)),
+                terminal: None,
+                report: None,
+                unread: false,
+            }],
+        }],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use corgi_tasks::{AttemptId, EventKind};
+
+    #[test]
+    fn replay_deduplicates_sequences_and_allows_gaps() {
+        let e = Event {
+            cursor: Cursor(7),
+            request: RequestId(2),
+            kind: EventKind::Saved,
+        };
+        assert!(replay(Cursor(2), &[e.clone(), e.clone()], Cursor(7)).unwrap());
+        assert!(!replay(Cursor(7), &[e], Cursor(7)).unwrap());
+        assert!(replay(Cursor(7), &[], Cursor(8)).is_err());
+    }
+
+    #[test]
+    fn approval_cannot_cross_attempts_and_read_is_explicit() {
+        let mut i = Inbox::default();
+        let mut s = fixture();
+        i.apply(s.clone());
+        assert!(i.action('l').is_none());
+        assert!(i.action('a').is_none());
+        s.requests[0].tasks[0].attempt = Some(AttemptId(10));
+        i.apply(s.clone());
+        assert!(i.action('y').is_none());
+        assert!(i.action('a').is_none());
+        assert_eq!(i.action('y'), Some(Command::Approve { attempt: AttemptId(10) }));
+        let t = &mut s.requests[0].tasks[0];
+        t.state = TaskState::Running;
+        t.fake = Fake::Hold;
+        i.apply(s.clone());
+        assert!(i.action('a').is_none());
+        assert_eq!(i.action('l'), Some(Command::Release { attempt: AttemptId(10) }));
+        i.action('x');
+        assert_eq!(i.action('y'), Some(Command::Cancel { request: RequestId(2) }));
+        let t = &mut s.requests[0].tasks[0];
+        t.state = TaskState::Succeeded;
+        t.unread = true;
+        t.report = Some("ok".into());
+        i.apply(s.clone());
+        i.apply(s);
+        assert_eq!(i.rows().count(), 1);
+        assert_eq!(i.action('r'), Some(Command::MarkRead { attempt: AttemptId(10) }));
+        assert!(i.current().unwrap().needs_you());
+    }
+}

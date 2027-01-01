@@ -7,6 +7,7 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ### Added
 
+- [Managed projects](docs/user/projects.md#managed-projects) are an opt-in, local Unix preview with fake jobs only. Use `C-b i` to queue a request and keep drafting, `C-b I` to approve or read reports, or `corgi task` for JSON replies. Drafts and queued work survive detach. One managed core per state directory supports up to one lead and four workers per project, with ten outstanding attempts overall.
 - Dialogs: a folder field (New Workspace, New Window, New Project) lists the folders that match as you type, whatever the case. `↓` and `↑` choose one, `Tab` fills it in and lists what's inside it, and a click fills one in too. `Enter` still takes the folder that's in the field. See [folder fields](docs/user/workspaces-and-windows.md#folder-fields).
 
 ### Changed

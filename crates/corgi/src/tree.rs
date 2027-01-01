@@ -16,6 +16,11 @@ pub enum Target {
     /// folder's: the git key of the repository's own checkout, else of the folder.
     Repo(String),
     Workspace(String),
+    /// Managed attempts have no interactive pane. Navigation always resolves the current attempt.
+    Managed {
+        project: corgi_tasks::ProjectId,
+        task: corgi_tasks::TaskId,
+    },
     Window {
         ws: String,
         win: String,
@@ -55,7 +60,7 @@ impl Fold {
             Target::Repo(r) => !self.closed_repos.contains(r),
             Target::Workspace(id) => !self.closed_workspaces.contains(id),
             Target::Window { win, .. } => self.open_windows.contains(win),
-            Target::Pane { .. } | Target::Worker { .. } => false,
+            Target::Managed { .. } | Target::Pane { .. } | Target::Worker { .. } => false,
         }
     }
 
@@ -85,7 +90,7 @@ impl Fold {
             Target::Window { win, .. } => {
                 self.open_windows.remove(win);
             }
-            Target::Pane { .. } | Target::Worker { .. } => {}
+            Target::Managed { .. } | Target::Pane { .. } | Target::Worker { .. } => {}
         }
     }
 

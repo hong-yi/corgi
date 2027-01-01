@@ -6,8 +6,11 @@ use crate::commands;
 
 impl App {
     pub(super) fn key(&mut self, k: KeyEvent) {
-        tracing::debug!(code = ?k.code, mods = ?k.modifiers, "key");
+        if !matches!(self.mode, Mode::Managed(_)) {
+            tracing::debug!(code = ?k.code, mods = ?k.modifiers, "key");
+        }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
+            Mode::Managed(page) => self.project_key(page, k),
             Mode::Prompt(p) => self.prompt_key(p, k),
             Mode::Dialog(d) => self.dialog_key(d, k),
             Mode::Copy(c, pane) => self.copy_key(c, pane, k),

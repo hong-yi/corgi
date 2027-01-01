@@ -36,6 +36,8 @@ mod process;
 mod sidebar;
 mod status;
 mod status_line;
+#[cfg(unix)]
+mod task;
 mod term;
 mod theme;
 mod toast;
@@ -72,6 +74,16 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// Manage local fake projects and jobs. Replies and errors are JSON.
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Task(task::Action),
+    #[cfg(unix)]
+    #[command(hide = true)]
+    TaskSupervisor(corgi_supervisor::SupervisorArgs),
+    #[cfg(unix)]
+    #[command(hide = true)]
+    TaskFakeRunner(corgi_supervisor::FakeRunnerArgs),
     /// Check the connection to herdr-core and print what it reports.
     Doctor,
     /// View a specific core terminal (an address such as `t7` or `vps/t7`).
@@ -102,7 +114,24 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        #[cfg(unix)]
+        if e.use_stderr()
+            && <Cli as clap::CommandFactory>::command()
+                .ignore_errors(true)
+                .try_get_matches()
+                .is_ok_and(|m| m.subcommand_name() == Some("task"))
+        {
+            task::error(e.to_string(), e.exit_code());
+        }
+        e.exit()
+    });
+    #[cfg(unix)]
+    match &cli.command {
+        Some(Command::TaskSupervisor(args)) => return args.run(corgi_store::SqliteStore::open),
+        Some(Command::TaskFakeRunner(args)) => return args.run(),
+        _ => {}
+    }
     if cli.default_config {
         print!("{}", config::DEFAULT_TOML);
         return Ok(());
@@ -120,15 +149,19 @@ fn main() -> anyhow::Result<()> {
     if let Some(Command::Doctor) = cli.command {
         return doctor::run(&cli.session, cli.socket.as_deref());
     }
-    let log = logging::init()?;
-    tracing::info!(pid = std::process::id(), session = %cli.session, socket = ?cli.socket, config = ?cli.config, "corgi starting");
-    let transport = match cli.socket {
+    let transport = match &cli.socket {
         #[cfg(unix)]
-        Some(path) => hc_proto::Transport::Socket(path),
+        Some(path) => hc_proto::Transport::Socket(path.clone()),
         #[cfg(not(unix))]
         Some(_) => anyhow::bail!("--socket is only supported on Unix; use HC_SESSION"),
         None => hc_proto::Transport::hc(Some(&cli.session)),
     };
+    #[cfg(unix)]
+    if let Some(Command::Task(action)) = cli.command {
+        return task::run(&transport, action);
+    }
+    let log = logging::init()?;
+    tracing::info!(pid = std::process::id(), session = %cli.session, socket = ?cli.socket, config = ?cli.config, "corgi starting");
     let attach = match cli.command {
         Some(Command::Attach { terminal }) => Some(terminal),
         _ => None,

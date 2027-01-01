@@ -583,6 +583,8 @@ pub struct ModeLabels {
     pub copy: String,
     /// A popup has the keys.
     pub popup: String,
+    pub compose: String,
+    pub inbox: String,
     /// The resize table (`switch-client -T resize`). Other tables show their name.
     pub resize: String,
 }
@@ -605,6 +607,8 @@ impl Default for ModeLabels {
             panes: s("PANES"),
             copy: s("COPY"),
             popup: s("POPUP"),
+            compose: s("DRAFT"),
+            inbox: s("INBOX"),
             resize: s("RESIZE"),
         }
     }

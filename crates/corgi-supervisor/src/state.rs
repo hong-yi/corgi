@@ -1,0 +1,184 @@
+//! A single writer owns the private tasks directory. A durable pin outlives
+//! that lock while a crashed writer might still have independent runners.
+
+use anyhow::{Context, Result, ensure};
+use rustix::fs::{FlockOperation, flock};
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+pub(crate) fn private(dir: &Path) -> Result<()> {
+    let meta = dir.symlink_metadata()?;
+    ensure!(
+        meta.is_dir() && meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0,
+        "expected a private user-owned directory at {}",
+        dir.display()
+    );
+    Ok(())
+}
+
+pub(crate) fn mkdir(dir: &Path) -> Result<()> {
+    if let Err(e) = DirBuilder::new().mode(0o700).create(dir)
+        && e.kind() != ErrorKind::AlreadyExists
+    {
+        return Err(e.into());
+    }
+    private(dir)
+}
+
+pub(crate) fn lock(path: &Path) -> Result<Option<File>> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(file)),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(crate) fn token() -> Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("random attempt identifier: {e}"))?;
+    Ok(format!("{:032x}", u128::from_ne_bytes(bytes)))
+}
+
+/// Publish only complete, synced records. A runner may claim a handshake
+/// exactly once, even when two copies of its argv are started concurrently.
+pub(crate) fn publish(dir: &Path, name: &str, bytes: &[u8], replace: bool) -> Result<()> {
+    let tmp = dir.join(format!(".{}", token()?));
+    let path = dir.join(name);
+    let mut file = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
+    let result = (|| -> Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        if replace {
+            fs::rename(&tmp, path)?;
+        } else {
+            fs::hard_link(&tmp, path)?;
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_file(tmp);
+    result?;
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut data = Vec::new();
+    file.take(65537).read_to_end(&mut data)?;
+    ensure!(data.len() <= 65536, "oversized private record");
+    Ok(Some(data))
+}
+
+pub(crate) struct State {
+    pub tasks: PathBuf,
+    pub core: PathBuf,
+    pub socket: PathBuf,
+    pub id: String,
+}
+
+impl State {
+    pub fn new(state_dir: &Path, id: &str) -> Result<Self> {
+        ensure!(
+            id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "invalid local core ID"
+        );
+        ensure!(!state_dir.as_os_str().is_empty(), "missing state directory");
+        DirBuilder::new().recursive(true).mode(0o700).create(state_dir)?;
+        let tasks = state_dir.canonicalize()?.join("tasks");
+        mkdir(&tasks)?;
+        let core = tasks.join(id);
+        mkdir(&core)?;
+        let mut socket = tasks.join("s");
+        if socket.as_os_str().len() >= 104 {
+            // The directory's device and inode are shared by every alias.
+            let meta = tasks.metadata()?;
+            let short = PathBuf::from(format!("/tmp/corgi-{}-{}-{}", meta.uid(), meta.dev(), meta.ino()));
+            mkdir(&short)?;
+            socket = short.join("s");
+        }
+        Ok(Self {
+            tasks,
+            core,
+            socket,
+            id: id.into(),
+        })
+    }
+
+    pub fn check_pin(&self) -> Result<bool> {
+        let Some(data) = read(&self.tasks.join("active-core"))? else {
+            return Ok(false);
+        };
+        ensure!(
+            data == self.id.as_bytes(),
+            "another core has unresolved managed attempts in this state directory"
+        );
+        Ok(true)
+    }
+
+    pub fn pin(&self) -> Result<()> {
+        if !self.check_pin()? {
+            publish(&self.tasks, "active-core", self.id.as_bytes(), false)?;
+        }
+        Ok(())
+    }
+
+    pub fn unpin(&self) -> Result<()> {
+        if self.check_pin()? {
+            fs::remove_file(self.tasks.join("active-core"))?;
+            File::open(&self.tasks)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    pub fn owner(&self) -> Result<File> {
+        let guard = lock(&self.tasks.join("owner.lock"))?.context("another supervisor owns this state directory")?;
+        self.check_pin()?;
+        Ok(guard)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_second_core_cannot_take_over_pending_attempts_after_a_crash() {
+        let base = std::env::temp_dir().join(format!("corgi-test-{}", token().unwrap()));
+        let dir = base.join("long".repeat(30));
+        for invalid in ["", "abc", "../../", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"] {
+            assert!(State::new(&dir, invalid).is_err());
+        }
+        assert!(!dir.exists());
+        let a = State::new(&dir, &"a".repeat(32)).unwrap();
+        let b = State::new(&dir, &"b".repeat(32)).unwrap();
+        assert_eq!(a.socket, b.socket);
+        assert!(a.socket.as_os_str().len() < 104);
+        let lock = a.owner().unwrap();
+        assert!(a.owner().is_err());
+        assert!(b.owner().is_err());
+        a.pin().unwrap();
+        drop(lock);
+        assert!(b.owner().is_err());
+        let lock = a.owner().unwrap();
+        a.unpin().unwrap();
+        drop(lock);
+        drop(b.owner().unwrap());
+        symlink(&a.tasks, base.join("tasks")).unwrap();
+        assert!(State::new(&base, &a.id).is_err());
+        fs::remove_dir(a.socket.parent().unwrap()).unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+}

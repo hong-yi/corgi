@@ -103,6 +103,8 @@ usage = "USAGE"
 panes = "PANES"
 copy = "COPY"
 popup = "POPUP"
+compose = "DRAFT"
+inbox = "INBOX"
 resize = "RESIZE"
 
 [sidebar]

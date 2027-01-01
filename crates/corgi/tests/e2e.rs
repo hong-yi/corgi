@@ -3737,3 +3737,292 @@ fn migrate_writes_a_corgi_config_from_herdrs() {
     assert_eq!(std::fs::read_to_string(&to).unwrap(), text);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+impl Core {
+    fn task_command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_corgi"));
+        cmd.current_dir(&self.dir)
+            .envs(self.env())
+            .env("SHELL", self.shell())
+            .arg("task")
+            .args(args);
+        cmd
+    }
+
+    fn task(&self, args: &[&str]) -> serde_json::Value {
+        task_reply(self.task_command(args).output().unwrap(), 0)
+    }
+
+    fn requests(&self) -> Vec<serde_json::Value> {
+        serde_json::from_value(self.task(&["list", "--project", "1"])["requests"].take()).unwrap()
+    }
+
+    fn wait_requests(&self, ready: impl Fn(&[serde_json::Value]) -> bool) -> Vec<serde_json::Value> {
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let requests = self.requests();
+            if ready(&requests) {
+                return requests;
+            }
+            assert!(Instant::now() < end, "last project snapshot: {requests:#?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+fn task_reply(out: std::process::Output, code: i32) -> serde_json::Value {
+    assert_eq!(out.status.code(), Some(code), "{out:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+    assert_eq!(reply["reply"] == "error", code != 0, "{reply}");
+    reply
+}
+
+#[test]
+fn managed_composer_queues_while_full_and_restores_the_next_draft() {
+    let Some(core) = Core::start("mi") else { return };
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("$", 10);
+    h.typ("echo ready-$((8+1)); cat >pane-input\r");
+    h.wait_for("ready-9", 10);
+    assert_eq!(live(&core).len(), 1);
+    let state = core.dir.join("s/corgi");
+    assert!(!state.join("tasks").exists());
+    assert!(!state.join("project-drafts").exists());
+
+    assert_eq!(core.task(&["create", "--name", "Shop"])["id"], 1);
+    for key in ["lead", "one", "two", "three", "approval"] {
+        let mut args = vec!["submit", "--project", "1", "--caller", "test", "--key", key, "--fake"];
+        args.push(if key == "approval" { "approval" } else { "hold" });
+        if key != "lead" {
+            args.push("--direct");
+        }
+        args.push(key);
+        assert_eq!(core.task(&args)["reply"], "saved");
+    }
+    let full = core.wait_requests(|rs| {
+        rs.len() == 5
+            && rs[..4].iter().all(|r| r["tasks"][0]["state"] == "running")
+            && rs[4]["tasks"][0]["state"]["blocked"].is_object()
+    });
+    assert_eq!(full[0]["state"], "planning");
+    assert!(full[1..].iter().all(|r| r["state"] == "dispatched"));
+    let approval = full[4]["tasks"][0]["attempt"].to_string();
+
+    h.typ("\x02i");
+    h.wait_for("P1 · Shop", 10);
+    h.typ("\r");
+    h.wait_for("Draft · F2 Lead", 10);
+    h.typ("second lead\x13third draft\rleft-right\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D");
+    h.wait_for("Saved R6 · queued for lead", 10);
+    h.wait_for("left-right", 10);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(10), 0);
+
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.typ("\x02i");
+    let screen = h.wait_for("left-right", 10);
+    assert!(screen.iter().any(|l| l.contains("third draft")));
+    h.typ("middle-");
+    h.wait_for("left-middle-right", 10);
+    h.wait_for("Needs you 1", 10);
+    let queued = core.requests();
+    assert_eq!(queued.len(), 6);
+    assert_eq!(queued[5]["text"], "second lead");
+    assert_eq!(queued[5]["state"], "queued");
+    assert_eq!(queued[5]["tasks"], serde_json::json!([]));
+
+    h.typ("\t");
+    h.wait_for("Finish this fake task and publish its report", 10);
+    h.typ("a");
+    h.wait_for(&format!("Approve A{approval}?"), 10);
+    h.typ("\x1b");
+    h.wait_for("a approve", 10);
+    assert!(core.requests()[4]["tasks"][0]["state"]["blocked"].is_object());
+    h.typ("ay");
+    h.wait_for("Report (unread)  Fake task", 15);
+    h.typ("\t");
+    h.wait_for("left-middle-right", 10);
+    for r in &full[..4] {
+        core.task(&["release", "--attempt", &r["tasks"][0]["attempt"].to_string()]);
+    }
+    let done = core.wait_requests(|rs| rs.len() == 6 && rs.iter().all(|r| r["state"] == "succeeded"));
+    assert!(
+        done.iter()
+            .all(|r| r["tasks"].as_array().unwrap().len() == 1 && r["tasks"][0]["unread"] == true)
+    );
+    let events = core.task(&["events", "--project", "1"]);
+    let saved = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "saved" && e["request"] == 6);
+    assert_eq!(saved.count(), 1);
+    h.wait_for("Needs you 6", 10);
+    h.typ("still-");
+    h.wait_for("left-middle-still-right", 10);
+    h.typ("\x1b");
+    h.wait_for("NORMAL", 10);
+    h.typ("sentinel\r");
+    wait_until("pane received only the sentinel", 5, || {
+        std::fs::read(core.dir.join("pane-input")).unwrap_or_default() == b"sentinel\n"
+    });
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(10), 0);
+}
+
+#[test]
+fn managed_clients_recover_one_attempt_across_core_and_supervisor_restarts() {
+    let Some(core) = Core::start("mj") else { return };
+    let Some(other) = Core::start("mk") else { return };
+    let socket = core.dir.join("r/herdr-core/emj.sock");
+    let state = core.dir.join("s/corgi");
+    core.config("broken = [");
+    let health = core.task(&["health"]);
+    assert_eq!(health["reply"], "health");
+    assert_eq!(core.task(&["create", "--name", "Desk", "--root", "."])["id"], 1);
+    assert_eq!(core.task(&["projects"])["projects"][0]["id"], 1);
+    assert_eq!(core.task(&["open", "--project", "1"])["name"], "Desk");
+    assert!(!state.join("corgi.log").exists());
+    core.config("");
+
+    // Both transports can race the same request. The stdin form includes the trailing newline.
+    let args = [
+        "submit",
+        "--project",
+        "1",
+        "--caller",
+        "cli",
+        "--key",
+        "unique",
+        "--fake",
+        "approval",
+    ];
+    let text = "touch should-not-exist\n雪\n";
+    let mut pipe = core
+        .task_command(&args)
+        .arg("--stdin")
+        .env("HC_SOCKET", &socket)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    pipe.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    let retry = || task_reply(core.task_command(&args).arg(text).output().unwrap(), 0);
+    let receipt = retry();
+    assert_eq!(task_reply(pipe.wait_with_output().unwrap(), 0), receipt);
+    assert_eq!(receipt["request"], 1);
+    task_reply(core.task_command(&args).arg("different").output().unwrap(), 1);
+    task_reply(core.task_command(&["list", "--project", "Desk"]).output().unwrap(), 2);
+    let blocked = core.wait_requests(|rs| rs[0]["tasks"][0]["state"]["blocked"].is_object());
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0]["text"], text);
+    let runner = &blocked[0]["tasks"][0];
+    let attempt = runner["attempt"].to_string();
+    let evidence = state
+        .join("tasks")
+        .join(health["core_id"].as_str().unwrap())
+        .join(format!("attempt-{attempt}"));
+    let record = |file: &str| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(evidence.join(file)).unwrap()).unwrap()
+    };
+    assert_eq!(record("runner")["terminal"], runner["terminal"]);
+    assert!(!record("launch").to_string().contains("should-not-exist"));
+    assert!(!evidence.join("outcome").exists());
+
+    // Even with a shared state root another local core cannot address this attempt.
+    let wrong = other
+        .task_command(&["approve", "--attempt", &attempt])
+        .env("XDG_STATE_HOME", core.dir.join("s"))
+        .output()
+        .unwrap();
+    assert!(
+        task_reply(wrong, 1)["message"]
+            .as_str()
+            .unwrap()
+            .contains("core ID mismatch")
+    );
+    assert_ne!(other.task(&["health"])["core_id"], health["core_id"]);
+    assert_eq!(other.task(&["projects"])["projects"], serde_json::json!([]));
+
+    let mut a = Corgi::spawn_env(&core, &[("CORGI_DRAFT_CLIENT", "left")]);
+    a.wait_for("NORMAL", 10);
+    a.typ("\x02i");
+    a.wait_for("P1 · Desk", 10);
+    a.typ("\r");
+    a.wait_for("Needs you 1", 10);
+    a.typ("draft-left");
+    a.wait_for("draft-left", 10);
+    let mut b = Corgi::spawn_env(
+        &core,
+        &[("CORGI_DRAFT_CLIENT", "right"), ("HC_SOCKET", socket.to_str().unwrap())],
+    );
+    b.wait_for("NORMAL", 10);
+    b.typ("\x02I");
+    b.wait_for("a approve", 10);
+    b.typ("\tdraft-right");
+    let screen = b.wait_for("draft-right", 10);
+    assert!(!screen.join("\n").contains("draft-left"));
+
+    let supervisors = || {
+        live(&core)
+            .into_iter()
+            .filter(|addr| core.hc(&["get", addr, "--json"])["labels"]["corgi.supervisor"] == health["core_id"])
+            .collect::<Vec<_>>()
+    };
+    let before = supervisors();
+    assert_eq!(before.len(), 1);
+    assert!(!core.hc(&["server", "restart", "--json"]).is_null());
+    wait_until("supervisor adopted after restart", 15, || supervisors() == before);
+    core.hc(&["kill", &before[0]]);
+    // Only the connected TUIs can start a replacement. No CLI calls until it is up.
+    wait_until("one replacement supervisor", 20, || {
+        let now = supervisors();
+        now.len() == 1 && now != before
+    });
+    assert_eq!(core.task(&["health"]), health);
+    assert_eq!(retry(), receipt);
+    assert_eq!(core.requests(), blocked);
+    core.task(&["approve", "--attempt", &attempt]);
+    a.wait_for("draft-left", 10);
+    a.typ("\t");
+    b.typ("\t");
+    for h in [&a, &b] {
+        h.wait_for("Report (unread)  Fake task", 15);
+    }
+    assert_eq!(record("outcome")["runner"], record("runner"));
+    assert_eq!(record("outcome")["value"], "Complete");
+    core.task(&["read", "--attempt", &attempt]);
+    for h in [&mut a, &mut b] {
+        h.wait_for("Report (read)", 10);
+        h.typ("\x02d");
+        assert_eq!(h.wait_exit(10), 0);
+    }
+    let events = core.task(&["events", "--project", "1", "--after", "0"]);
+    let events = events["events"].as_array().unwrap();
+    assert_eq!(events.iter().filter(|e| e["kind"] == "saved").count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"]["task_changed"]["state"] == "succeeded")
+            .count(),
+        1
+    );
+    assert!(!core.dir.join("should-not-exist").exists());
+    assert_eq!(supervisors().len(), 1);
+    core.task(&[
+        "submit",
+        "--project",
+        "1",
+        "--caller",
+        "cli",
+        "--key",
+        "two",
+        "--fake",
+        "hold",
+        "cancel me",
+    ]);
+    core.wait_requests(|rs| rs[1]["tasks"][0]["state"] == "running");
+    core.task(&["cancel", "--request", "2"]);
+    core.wait_requests(|rs| rs[1]["state"] == "cancelled");
+}

@@ -12,6 +12,7 @@ name = "corgi"
 path = "src/main.rs"
 
 [dependencies]
+corgi-tasks = { path = "../corgi-tasks" }
 corgi-vt.workspace = true
 hc-proto.workspace = true
 anyhow.workspace = true
@@ -28,6 +29,9 @@ toml = "0.8"
 serde_ignored = "0.1"
 
 [target.'cfg(unix)'.dependencies]
+corgi-store = { path = "../corgi-store" }
+corgi-supervisor = { path = "../corgi-supervisor" }
+rustix = { version = "1", features = ["fs"] }
 libc = "0.2"
 signal-hook = "0.3"
 

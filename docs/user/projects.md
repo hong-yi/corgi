@@ -4,6 +4,8 @@ Work with one agent that hands tasks to others, instead of running several yours
 
 You talk to the **lead**. It splits what you ask for into tasks, starts other agents (**workers**) on them through herdr-core, checks what they did, and reports to you. The workers have no pane: corgi lists them under the lead, and you can open any of them.
 
+To try queuing requests and keeping a draft while the lead is busy, see [Managed projects](#managed-projects). This separate local preview uses fake jobs only.
+
 ## Start one
 
 | How | |
@@ -100,6 +102,48 @@ These are instructions to an agent, not limits corgi enforces. The workers' perm
 ## When the lead ends
 
 Quitting the lead leaves a shell in its pane, and its workers go on. Closing the pane ends them: corgi lists them and asks first. The worktrees and branches stay either way; see [worktrees](worktrees.md).
+
+## Managed projects
+
+On local Unix, you can try a project inbox without starting a model. Fake jobs simulate waiting, approval and completion. They never run your request as a command, edit files in your project or send text to a pane. Existing lead sessions and Markdown task files stay separate.
+
+Ordinary startup skips managed projects. In the workspace's folder, press **`C-b i`** (`project-compose`) or **`C-b I`** (`project-inbox`). This starts or finds the local supervisor. Press `n` to create a project, or select one for this folder and press `Enter` to bind it. A bound workspace reopens that project on the next use of either shortcut. If the folder changed, return to the original folder first.
+
+| Where | Keys |
+|---|---|
+| Composer | `Enter` adds a line. `F2` switches between lead and direct. `F3` cycles through complete, hold and approval. `C-s` submits. |
+| Composer history | `C-p` and `C-n` browse saved requests. `C-r` retries a pending submission. `C-e` edits a rejection or discards the edits. |
+| Inbox | `↑` and `↓` select a request. `n` jumps to the next item needing attention. `PgUp` and `PgDn` scroll the details. |
+| Selected attempt | `a` then `y` approves the displayed action. `l` releases a hold. `r` marks a report read for everyone. `x` then `y` requests cancellation. |
+| Either view | `Tab` switches views. `Esc` backs out without approving. `C-b d` detaches and leaves work running. |
+
+You can start another draft immediately after submitting. **Saved** means the request and its event are committed. A queued lead request gets its task when the lead is free. Each client can have one submission awaiting a receipt per project. Reopen the composer after detach to recover the draft, cursor and pending submission. For separate, repeatable draft slots in two terminals, launch with `CORGI_DRAFT_CLIENT=left corgi` and `CORGI_DRAFT_CLIENT=right corgi`. Otherwise corgi takes the first free slot.
+
+### Use the CLI
+
+`corgi task --help` lists the commands. Use the same local core as the TUI, with `--session NAME` or `--socket PATH` before `task` if needed. Commands print one JSON reply on stdout and exit 0 on success, 1 on failure or 2 for invalid arguments. Substitute the numeric project ID returned by `create` for `1` below.
+
+```sh
+corgi task health
+corgi task create --name Shop --root .
+corgi task projects
+corgi task open --project 1
+corgi task submit --project 1 --caller demo --key first --fake hold "Keep the lead busy"
+corgi task submit --project 1 --caller demo --key next "Queue another lead request"
+printf 'Review\ncheckout' | corgi task submit --project 1 --caller demo --key review --direct --fake approval --stdin
+corgi task list --project 1
+corgi task events --project 1 --after 0
+```
+
+Use a fresh key for each new submission. If a reply is lost, repeat the same project, caller, key, text (including trailing newlines), route and fake behavior. That returns the first receipt. Changing the payload under the same key gives an error. The default is a lead request with `--fake complete`. `--direct` takes a worker slot independently.
+
+Use the numbers in `list`. For example, `corgi task release --attempt 1` lets a held lead finish. For a blocked attempt, check the reason and action before running `corgi task approve --attempt 2`. After completion, `corgi task read --attempt 2` acknowledges the report. To cancel, use the **request** ID, as in `corgi task cancel --request 3`. A running job keeps its slot until termination is confirmed.
+
+### Preview limits
+
+- One managed core per state directory, one lead and four direct workers per project, ten unresolved attempts across projects. Blocked or uncertain attempts retain capacity. Missing evidence shows as **Unknown** and prevents an automatic relaunch.
+- Up to 64 pending requests per project and 16 KiB of UTF-8 per request. The inbox and `list` include pending requests and up to 64 finished requests, prioritizing unread reports. `events` returns up to 256 changes per page. Pass its cursor to `--after` for the next page.
+- Requests, reports and runner evidence persist under `tasks/<core-id>/` in the [state folder](files-and-paths.md). Drafts and history live under `project-drafts/`. Keep these private and avoid secrets. History has no automatic cleanup. There are no real providers, remote jobs or managed Git worktrees in this preview.
 
 ## Related
 

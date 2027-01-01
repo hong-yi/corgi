@@ -95,6 +95,7 @@ impl Purpose {
 
 pub enum Msg {
     Input(Event),
+    Managed(Box<managed::Update>),
     Attached {
         pane: String,
         epoch: u64,
@@ -151,6 +152,7 @@ enum Conn {
 
 enum Mode {
     Normal,
+    Managed(managed::Page),
     /// Since when: the key-hints dialog may wait (`keys.hints = "delay"`).
     Prefix(Instant),
     /// After a repeatable binding: more repeatable keys work without the prefix until then.
@@ -247,6 +249,7 @@ struct App {
     /// The host has reported focus at least once, so `host_focus` means something.
     focus_known: bool,
     mode: Mode,
+    managed: managed::State,
     note: Option<(String, Instant)>,
     quit: bool,
     /// Keys pressed before there was a window to take them (startup); replayed once there is.
@@ -383,6 +386,7 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
         host_focus: true,
         focus_known: false,
         mode: Mode::Normal,
+        managed: Default::default(),
         note: None,
         quit: false,
         early: Vec::new(),
@@ -565,6 +569,7 @@ async fn main(opts: Options) -> anyhow::Result<bool> {
     }
     // The view and backups still on their way to disk.
     persist::flush(Duration::from_secs(1));
+    app.managed.flush().await?;
     Ok(app.loaded && app.doc.workspaces.is_empty() && app.booted)
 }
 
@@ -670,6 +675,7 @@ impl App {
             // A heartbeat (or an event already applied) changes nothing on screen.
             Msg::Event(Applied::Heartbeat | Applied::Stale, _) => return Ok(false),
             Msg::Input(ev) => self.input(ev),
+            Msg::Managed(update) => return Ok(self.managed_update(*update)),
             Msg::Attached { pane, epoch, result } => {
                 let Some(p) = self.panes.get_mut(&pane).filter(|p| p.is_current(epoch)) else {
                     return Ok(false);
@@ -762,6 +768,7 @@ impl App {
             }
             Msg::Disconnected if self.conn == Conn::Up => {
                 self.conn = Conn::Reconnecting;
+                self.managed.reconnect(None);
                 self.saving = false;
                 self.holds.clear();
                 for p in self.panes.values_mut() {
@@ -776,6 +783,7 @@ impl App {
             Msg::Disconnected => {}
             Msg::Connected(Ok(c)) => {
                 self.client = c;
+                self.managed.reconnect(Some(&self.client));
                 self.connected();
             }
             Msg::Connected(Err(e)) => self.notify(format!("can't reconnect: {e}")),
@@ -1144,7 +1152,10 @@ impl App {
             if p.record.is_none() {
                 p.record = self.terminals.get(id).cloned();
             }
-            let looking = self.host_focus && self.sidebar_focus.is_none() && focus.as_deref() == Some(id);
+            let looking = self.host_focus
+                && !matches!(self.mode, Mode::Managed(_))
+                && self.sidebar_focus.is_none()
+                && focus.as_deref() == Some(id);
             p.focus(looking);
             if self.myself.as_deref() == Some(id.as_str()) {
                 p.state = State::Myself;
@@ -1613,7 +1624,7 @@ impl App {
         self.end_timed_mode(&ev);
         match ev {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
-                if self.window().is_none() {
+                if self.window().is_none() && !matches!(self.mode, Mode::Managed(_)) {
                     self.early.push(k);
                 } else {
                     self.key(k);
@@ -1621,6 +1632,7 @@ impl App {
             }
             Event::Paste(text) => match &mut self.mode {
                 Mode::Prompt(p) => p.text.push_str(text.lines().next().unwrap_or("")),
+                Mode::Managed(page) => self.managed.paste(*page, &text),
                 Mode::Popup => self.popup_paste(&text),
                 Mode::Dialog(_) => self.dialog_paste(&text),
                 // These cover the panes, and have no use for it.
@@ -1634,6 +1646,7 @@ impl App {
                 self.focus_known = true;
                 self.sync();
             }
+            Event::Mouse(_) if matches!(self.mode, Mode::Managed(_)) => {}
             Event::Mouse(m) => {
                 let at = ratatui::layout::Position::new(m.column, m.row);
                 // A program that asked for the mouse gets it (Shift held: corgi's).
@@ -1718,6 +1731,7 @@ mod draw;
 mod folders;
 mod keyboard;
 mod machines;
+mod managed;
 mod menus;
 mod mouse;
 mod narrow;
