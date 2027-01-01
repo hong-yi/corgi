@@ -1,0 +1,20 @@
+[package]
+name = "corgi-store"
+description = "SQLite intake and scheduling for local fake jobs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+corgi-tasks = { path = "../corgi-tasks" }
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
