@@ -414,6 +414,9 @@ layouts.
 
 ### M9: Hardening and release
 
+- [x] [User footprint checkpoint](dev/footprint.md) (`just footprint`). Compare release size, usable startup
+  and ordinary idle use. Measure managed idle and four simulated workers, disk growth and retention through
+  supervisor restart and retry. History still grows without a bound.
 - [x] Recovery tests (e2e): a core restart (`hc server restart`, the handover `hc update` does: the same shells, their state and screens kept); a pane's shell killed (`lost` → `restarted`: a new shell in the same terminal, typed into); the core stopped and started again (kept terminals parked, then new shells: the same windows and terminals); a remote line drop (`a_machine_reached_by_a_command`). `hc update` itself isn't run: it would replace the installed `hc` every session uses.
 - [x] Performance (the review in `docs/dev/optimizations.md`, worked through on `m9-perf`):
   - Idle: no wakeups for key hints that won't open (prefix mode with hints off took 0.56 CPU seconds in 3; e2e `idle_doesnt_spin` keeps idle and that under 0.15); sleeping redraws only for what changed; messages expire in one place; unchanged git facts and machine polls don't redraw.

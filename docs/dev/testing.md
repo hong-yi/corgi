@@ -8,6 +8,8 @@ What the tests cover, how the end-to-end harness drives a real corgi against a r
 |---|---|
 | `just test` | `cargo test --workspace`: everything below except ignored tests |
 | `just check` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, then the tests |
+| `python3 -B -m unittest discover -s scripts -p 'test_footprint*.py'` | offline tests for the footprint probes and report |
+| `just footprint` | opt-in [release footprint](footprint.md) with isolated cores and simulated workers |
 | `cargo test -p corgi-tui --test e2e` | the end-to-end tests only |
 | `cargo test -p corgi-tui --test e2e -- some_test_name` | one e2e test |
 | `cargo test -p corgi-tui --test e2e -- --ignored a_flood` | the flood test, on its own |
@@ -123,6 +125,8 @@ the shell the test expects.
 
 ### Performance checks
 
+- Run `just footprint --baseline /path/to/previous/corgi` on a quiet machine, separately from the suite.
+  See [footprint.md](footprint.md) for budgets, strict mode and how to read the measurements.
 - `idle_doesnt_spin` measures corgi's CPU time with `ps` over 3 s, idle and in prefix mode with hints off: under
   0.15 s each.
 - `a_flood_doesnt_drown_the_others` is `#[ignore]`d: three panes run `yes`, and a fourth must still echo within

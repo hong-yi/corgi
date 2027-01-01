@@ -69,6 +69,8 @@ The refusal message for an old core tells people to run `hc update` (`check` in 
 ## Release checklist
 
 1. `just check` passes, and the whole suite has passed three times on the release commit.
+   Run the [footprint checkpoint](footprint.md) separately with `just footprint --baseline /path/to/previous/corgi`
+   for the same platform. Investigate warnings and record the comparison before tagging.
 2. No leftover test processes or git worktrees (see [testing.md](testing.md#after-an-e2e-run)).
 3. The version: the next patch version, unless the policy above or the maintainer says otherwise. Look at the tags
    first (`git fetch --tags`): never move or reuse one.

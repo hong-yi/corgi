@@ -25,6 +25,11 @@ run *ARGS:
 bench:
     cargo run --release -p corgi-vt --example bench
 
+# Measure a release build in scratch sessions.
+[positional-arguments]
+footprint *ARGS:
+    @python3 scripts/footprint.py "$@"
+
 # Record the README's demos and make GIFs of them (needs agg).
 demos *ARGS:
     ./scripts/demos.sh {{ARGS}}
