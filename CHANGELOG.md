@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-02
+
 ### Added
 
 - [Pinned GitHub PR reviews](docs/user/reviews.md) let you preview the exact diff and both commit SHAs with `corgi task review preview`, approve sharing with one worker using `dispatch --approve-share TOKEN` and check for stale reviews with `corgi task review check`.
@@ -394,7 +396,8 @@ and Linux (x86_64, arm64) are attached to the release.
 
 - corgi is MIT-licensed; `crates/corgi-vt/build.rs`, derived from herdr-core, stays Apache-2.0.
 
-[Unreleased]: https://github.com/hong-yi/corgi/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/hong-yi/corgi/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/hong-yi/corgi/compare/v0.2.14...v1.0.0
 [0.1.3]: https://github.com/hong-yi/corgi/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/hong-yi/corgi/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/hong-yi/corgi/compare/v0.1.0...v0.1.1
