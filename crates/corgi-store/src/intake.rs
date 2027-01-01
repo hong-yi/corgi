@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
     event,
+    handoff::Handoff,
     policy::{label, provider_text},
     read,
 };
@@ -100,7 +101,7 @@ fn name(provider: Provider) -> &'static str {
 }
 
 impl Submission {
-    pub fn save(self, db: &Connection, now: i64) -> Result<Reply> {
+    pub fn save(self, db: &Connection, now: i64, handoff: Option<Handoff>) -> Result<Reply> {
         label("caller", &self.caller)?;
         label("submission key", &self.key)?;
         ensure!(
@@ -122,6 +123,7 @@ impl Submission {
             Fake::Approval => "approval",
         };
         check_project(db, self.project)?;
+        let verify = handoff.is_some_and(|h| h.verify);
         let fields = params![
             self.project.0,
             self.caller,
@@ -130,11 +132,14 @@ impl Submission {
             route,
             fake,
             lead,
-            worker
+            worker,
+            handoff.map(|h| h.source.0),
+            verify
         ];
         let existing = db
             .query_row(
                 "SELECT id, body = ?4 AND route = ?5 AND fake = ?6 AND lead_provider IS ?7 AND worker_provider IS ?8
+                    AND (SELECT task_id FROM attempts WHERE id = source_attempt) IS ?9 AND verification = ?10
                  FROM requests WHERE project_id = ?1 AND caller = ?2 AND submission_key = ?3",
                 fields,
                 |r| Ok((RequestId(r.get(0)?), r.get::<_, bool>(1)?)),
@@ -162,10 +167,12 @@ impl Submission {
             pending < MAX_PENDING as i64,
             "project queue full ({MAX_PENDING} pending requests)"
         );
+        let source_attempt = handoff.map(|h| h.pin(db, self.project, &self.text)).transpose()?;
         let request = RequestId(db.query_row(
             "INSERT INTO requests (project_id, caller, submission_key, body, route, fake, lead_provider,
-                                   worker_provider, state, saved_ms, worker_turn)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, (SELECT coalesce(max(id), 0) FROM attempts)) RETURNING id",
+                                   worker_provider, state, saved_ms, worker_turn, source_attempt, verification)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, (SELECT coalesce(max(id), 0) FROM attempts), ?, ?)
+             RETURNING id",
             params![
                 self.project.0,
                 self.caller,
@@ -175,7 +182,9 @@ impl Submission {
                 fake,
                 lead,
                 worker,
-                now
+                now,
+                source_attempt.map(|id| id.0),
+                verify
             ],
             |r| r.get(0),
         )?);

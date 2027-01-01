@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use corgi_tasks::*;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{event, fake, intake::add_task, policy, provider, read, route};
+use crate::{event, fake, handoff::Handoff, intake::add_task, policy, provider, read, route};
 
 fn next_request(db: &Connection) -> Result<Option<RequestId>> {
     // Only pending requests enter the rotation. Count slots by live attempt,
@@ -86,10 +86,12 @@ pub(super) fn reserve(db: &Connection, now: i64) -> Result<Option<Launch>> {
 }
 
 const JOBS: &str = "SELECT a.*, r.id AS request_id, r.fake, p.id AS project_id, p.root,
+                           r.source_attempt, r.verification, s.task_id AS source_task, s.report AS source_report,
                            CASE WHEN t.parent_id IS NULL THEN r.route ELSE 'direct' END AS route,
                            t.provider, CASE WHEN t.provider <> 'fake' THEN coalesce(t.body, r.body) END AS body
                     FROM attempts a JOIN tasks t ON t.id = a.task_id
-                    JOIN requests r ON r.id = t.request_id JOIN projects p ON p.id = r.project_id";
+                    JOIN requests r ON r.id = t.request_id JOIN projects p ON p.id = r.project_id
+                    LEFT JOIN attempts s ON s.id = r.source_attempt AND s.state = 'succeeded'";
 
 fn job(row: &Row<'_>) -> Result<ActiveAttempt> {
     let launch = Launch {
@@ -103,7 +105,10 @@ fn job(row: &Row<'_>) -> Result<ActiveAttempt> {
         job: match provider(&row.get::<_, String>("provider")?)? {
             Some(provider) => Some(Job {
                 provider,
-                text: row.get("body")?,
+                text: match Handoff::from_row(row)? {
+                    Some(h) => h.job_text(row.get_ref("source_report")?.as_str()?, row.get_ref("body")?.as_str()?)?,
+                    None => row.get("body")?,
+                },
             }),
             None => None,
         },

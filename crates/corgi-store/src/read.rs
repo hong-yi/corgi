@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use corgi_tasks::*;
 use rusqlite::{Connection, Row, params};
 
-use crate::{fake, intake::check_project, provider, route};
+use crate::{fake, handoff::Handoff, intake::check_project, provider, route};
 
 pub(super) fn projects(db: &Connection) -> Result<Reply> {
     let mut query = db.prepare(
@@ -79,6 +79,7 @@ fn request(row: &Row<'_>, task_query: &mut rusqlite::Statement<'_>) -> Result<Re
         _ => bail!("invalid request state"),
     };
     let id = RequestId(row.get("id")?);
+    let handoff = Handoff::from_row(row)?;
     let cancelling = row.get::<_, bool>("cancelling")? || request_state == RequestState::Cancelled;
     let behavior = fake(&row.get::<_, String>("fake")?)?;
     let mut tasks = Vec::new();
@@ -94,7 +95,10 @@ fn request(row: &Row<'_>, task_query: &mut rusqlite::Statement<'_>) -> Result<Re
             id: TaskId(task.get("task_id")?),
             fake: behavior,
             provider: provider(&task.get::<_, String>("provider")?)?,
-            parent: task.get::<_, Option<i64>>("parent_id")?.map(TaskId),
+            parent: task
+                .get::<_, Option<i64>>("parent_id")?
+                .map(TaskId)
+                .or(handoff.map(|h| h.source)),
             session: task.get("session")?,
             state,
             attempt,
@@ -105,7 +109,10 @@ fn request(row: &Row<'_>, task_query: &mut rusqlite::Statement<'_>) -> Result<Re
     }
     Ok(RequestView {
         id,
-        text: row.get("body")?,
+        text: match handoff {
+            Some(h) => format!("{} · {}", h.label(), row.get_ref("body")?.as_str()?),
+            None => row.get("body")?,
+        },
         route: route(&row.get::<_, String>("route")?)?,
         state: request_state,
         tasks,
@@ -134,11 +141,13 @@ const INBOX: &str = "WITH live AS (
     SELECT id FROM live UNION SELECT id FROM unread UNION SELECT id FROM recent
 )
 SELECT r.id, r.body, r.route, r.fake, r.state AS request_state, r.cancelling,
+       r.source_attempt, r.verification, (SELECT task_id FROM attempts WHERE id = r.source_attempt) AS source_task,
        r.state IN ('queued','planning','dispatched') AS pending
 FROM selected s JOIN requests r ON r.id = s.id
 ORDER BY pending DESC, r.unread > 0 DESC, r.id DESC";
 
-const HISTORY: &str = "SELECT id, body, route, fake, state AS request_state, cancelling, 0 AS pending
+const HISTORY: &str = "SELECT id, body, route, fake, state AS request_state, cancelling, 0 AS pending,
+        source_attempt, verification, (SELECT task_id FROM attempts WHERE id = source_attempt) AS source_task
     FROM requests WHERE project_id = ?1 AND id <= ?3 ORDER BY id DESC LIMIT ?2";
 
 pub(super) fn snapshot(db: &Connection, id: ProjectId, page: Page) -> Result<Reply> {

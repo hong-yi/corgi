@@ -124,14 +124,14 @@ fn migrations_accept_only_the_owned_file_and_supported_version() {
     assert_eq!(
         raw.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        2
+        3
     );
-    raw.execute_batch("PRAGMA user_version = 3").unwrap();
+    raw.execute_batch("PRAGMA user_version = 4").unwrap();
     assert!(SqliteStore::open(&path).is_err());
     assert_eq!(
         raw.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
     let foreign = dir.path().join("other.db");
     Connection::open(&foreign)
@@ -845,6 +845,27 @@ fn invalid_v1_references_roll_back_the_entire_migration() {
             .exists([])
             .unwrap()
     );
+}
+
+#[test]
+fn interrupted_v3_upgrade_leaves_v2_and_its_history_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = v1(&dir);
+    raw.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+    raw.execute_batch(include_str!("../src/v2.sql")).unwrap();
+    // Make the second ALTER fail after the first one has run.
+    raw.execute_batch("PRAGMA user_version = 2; ALTER TABLE requests ADD COLUMN verification INTEGER;")
+        .unwrap();
+    assert!(SqliteStore::open(&dir.path().join("tasks.db")).is_err());
+    let state: (i64, bool, String) = raw
+        .query_row(
+            "SELECT user_version, EXISTS (SELECT 1 FROM pragma_table_info('requests') WHERE name = 'source_attempt'),
+                    (SELECT report FROM attempts WHERE id = 8) FROM pragma_user_version",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(state, (2, false, "old report".into()));
 }
 
 #[test]

@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod attempts;
+mod handoff;
 mod intake;
 mod policy;
 mod read;
@@ -47,7 +48,7 @@ impl SqliteStore {
                 tx.execute_batch(include_str!("schema.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION)?;
             }
-            (APPLICATION, 1 | 2) => {}
+            (APPLICATION, 1..=3) => {}
             _ => bail!("unrecognized intake database or unsupported version {version}"),
         }
         if version < 2 {
@@ -56,7 +57,10 @@ impl SqliteStore {
                 !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
                 "invalid references in intake database"
             );
-            tx.pragma_update(None, "user_version", 2)?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("v3.sql"))?;
+            tx.pragma_update(None, "user_version", 3)?;
         }
         tx.commit()?;
         db.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -96,7 +100,7 @@ impl Store for SqliteStore {
                     fake,
                     dispatch: None,
                 };
-                submission.save(&tx, now_ms)?
+                submission.save(&tx, now_ms, None)?
             }
             Command::Dispatch {
                 project,
@@ -117,7 +121,25 @@ impl Store for SqliteStore {
                 fake: Fake::Complete,
                 dispatch: Some(dispatch),
             }
-            .save(&tx, now_ms)?,
+            .save(&tx, now_ms, None)?,
+            Command::FollowUp {
+                project,
+                caller,
+                key,
+                source,
+                worker,
+                text,
+                verify,
+            } => intake::Submission {
+                project,
+                caller,
+                key,
+                text,
+                route: Route::Direct,
+                fake: Fake::Complete,
+                dispatch: Some(Dispatch { lead: None, worker }),
+            }
+            .save(&tx, now_ms, Some(handoff::Handoff { source, verify }))?,
             Command::Snapshot { project } => read::snapshot(&tx, project, read::Page::Inbox)?,
             Command::History { project, before } => read::snapshot(&tx, project, read::Page::History(before))?,
             Command::Events { project, after } => read::events(&tx, project, after)?,

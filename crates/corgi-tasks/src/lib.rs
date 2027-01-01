@@ -7,7 +7,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 /// The transport bounds each encoded command and reply before decoding it.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 /// The store checks UTF-8 byte lengths before writing. Text includes line breaks.
@@ -80,7 +80,7 @@ pub enum Fake {
     Approval,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     /// The supervisor answers this before store access. Clients require a matching
@@ -121,6 +121,20 @@ pub enum Command {
         text: String,
         dispatch: Dispatch,
     },
+    /// Send only after the user approves sharing this successful task's report
+    /// with the selected worker. The store resolves the report in this project
+    /// and returns [`Reply::Saved`] for an independent [`Route::Direct`] request.
+    /// Set `verify` for a separate evidence review. The instruction and framed
+    /// report together must fit [`MAX_TEXT_BYTES`]. No provider session resumes.
+    FollowUp {
+        project: ProjectId,
+        caller: String,
+        key: String,
+        source: TaskId,
+        worker: Provider,
+        text: String,
+        verify: bool,
+    },
     Snapshot {
         project: ProjectId,
     },
@@ -152,6 +166,29 @@ pub enum Command {
     Cancel {
         request: RequestId,
     },
+}
+
+// A command may contain a private instruction, caller, key or local path.
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Health => "Health",
+            Self::Projects => "Projects",
+            Self::Create { .. } => "Create",
+            Self::Open { .. } => "Open",
+            Self::Submit { .. } => "Submit",
+            Self::Dispatch { .. } => "Dispatch",
+            Self::FollowUp { .. } => "FollowUp",
+            Self::Snapshot { .. } => "Snapshot",
+            Self::History { .. } => "History",
+            Self::Events { .. } => "Events",
+            Self::MarkRead { .. } => "MarkRead",
+            Self::Approve { .. } => "Approve",
+            Self::Release { .. } => "Release",
+            Self::Cancel { .. } => "Cancel",
+        };
+        f.debug_struct(name).finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -205,6 +242,8 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RequestView {
     pub id: RequestId,
+    /// Handoffs prefix the instruction with the kind and source task ID.
+    /// The source report stays on its original task.
     pub text: String,
     pub route: Route,
     pub state: RequestState,
@@ -233,6 +272,8 @@ pub struct TaskView {
     pub fake: Fake,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<Provider>,
+    /// For a lead request, the planner. For a linked direct request, the
+    /// source task in a separate request, independent for cancellation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -452,6 +493,27 @@ mod tests {
             session: "s-2".into(),
             report: "done".into(),
         });
+    }
+
+    #[test]
+    fn follow_up_requires_explicit_routing_and_accepts_no_external_evidence() {
+        let wire = json!({
+            "command":"follow_up", "project":7, "caller":"ui", "key":"one",
+            "source":42, "worker":"pi", "text":"private instruction", "verify":false
+        });
+        let command = from_value::<Command>(wire.clone()).unwrap();
+        assert_eq!(to_value(&command).unwrap(), wire);
+        assert!(!format!("{command:?}").contains("private"));
+        for field in ["source", "worker", "verify", "text"] {
+            let mut invalid = wire.clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(from_value::<Command>(invalid).is_err());
+        }
+        for field in ["session", "report", "transcript", "model", "lead", "tasks"] {
+            let mut invalid = wire.clone();
+            invalid[field] = json!("external");
+            assert!(from_value::<Command>(invalid).is_err());
+        }
     }
 
     #[test]

@@ -3,6 +3,9 @@
 use super::*;
 use Provider::{Claude, Codex, Pi};
 
+#[path = "follow_up.rs"]
+mod follow_up;
+
 fn dispatch(project: ProjectId, key: &str, lead: Option<Provider>, worker: Provider) -> Command {
     Command::Dispatch {
         project,
