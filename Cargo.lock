@@ -313,6 +313,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "corgi-tasks"
+version = "0.2.14"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "corgi-tui"
 version = "0.2.14"
 dependencies = [
