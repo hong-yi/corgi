@@ -114,18 +114,6 @@ pub(crate) struct Evidence {
     pub control: Option<Message<Control>>,
 }
 
-impl Evidence {
-    pub fn read(dir: &Path) -> Result<Self> {
-        private(dir)?;
-        Ok(Self {
-            manifest: load(dir, "launch")?.context("missing launch record")?,
-            runner: load(dir, "runner")?,
-            outcome: load(dir, "outcome")?,
-            control: load(dir, "control")?,
-        })
-    }
-}
-
 pub(crate) fn deliver(dir: &Path, runner: &Handshake, control: Control) -> Result<()> {
     let msg = Message {
         runner: runner.clone(),

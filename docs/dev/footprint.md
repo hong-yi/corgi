@@ -30,13 +30,29 @@ on exit and never purge user history or run real providers.
 - The database probe completes 72 small direct fake jobs in two batches. Growth per job is the change
   from empty to 72 divided by 72. SQLite includes sidecars. Managed adds attempt evidence and other
   corgi state. Total adds hc state. Allocated bytes use `st_blocks × 512`, excluding directory metadata.
-- **Retention is unbounded.** The 64-entry inbox window limits visibility only. The probe marks one report
-  read, restarts the supervisor and retries the first submission. It checks the original receipt, rows,
-  reports, read flags and evidence, including jobs outside the window.
+- **SQLite history remains unbounded.** The 64-entry inbox window limits visibility only. The probe marks
+  one report read, restarts the supervisor and retries the first submission. It checks the original receipt,
+  requests, tasks, attempts, ordered events, reports and read flags in schema v2, including jobs outside
+  the window. Both batches and the retry must leave zero attempt files and directories.
 
 `--json` writes a single report to stdout. Schema v1 includes binary paths, metrics, limits, deltas,
 warnings and the raw `runtime` and `database` results, including per-role usage, final RSS, file groups
 and both batches. Progress goes to stderr. Missing baseline values appear as `-` or JSON `null`.
+
+## Private attempt receipts
+
+The supervisor keeps the launch, runner, outcome and optional control files for recovery until it
+has a matching clean exit and a committed result. It rechecks the active set, then removes only the
+verified private files and their empty directory. This runs once for newly finished attempts, bounded
+by the ten outstanding reservations. It never searches old history or retries cleanup while idle.
+
+A crash before commit leaves the receipts available for reconciliation. A crash after commit or an
+I/O failure during cleanup can leave redundant files. The supervisor also skips removal on ambiguous
+exits, a result superseded by cancellation, unexpected entries, links or changed files. Older receipts
+remain in place. Cleanup never changes SQLite, project files or hc terminal history.
+
+Run just the database check against an existing build with
+`python3 scripts/footprint_db.py --binary /path/to/corgi --jobs 72`.
 
 ## Provisional budgets v1
 
@@ -61,7 +77,22 @@ platforms and block rounding on small files. Keep ordinary idle free of new resi
 the limits with repeated runs on release platforms and bump `BUDGET_VERSION` in `scripts/footprint.py`
 when changing them.
 
-## Measured comparison, 2027-01-02
+## Debug database check after cleanup, 2027-01-02
+
+The isolated 72-job probe ran on macOS 27.2.1 arm64 with hc 0.1.19, Python 3.15.3 and the
+debug build from `18cb3b0` plus this cleanup change. SQLite used schema v2.
+
+| State | Empty → 72 jobs, bytes | Logical / allocated growth, KiB per job |
+|---|---:|---:|
+| SQLite | 110,592 → 151,552 | 0.56 / 0.89 |
+| Managed | 110,592 → 151,552 | 0.56 / 0.89 |
+| Including hc | 111,646 → 333,029 | 3.00 / 5.83 |
+
+No receipt files or attempt directories remained at 36 jobs, 72 jobs or after restart and retry.
+All 72 reports (1 read, 71 unread), 361 events and the original submission receipt survived. Eight
+reports were outside the inbox window. Managed bytes stayed unchanged across restart and retry.
+
+## Historical release comparison before cleanup, 2027-01-02 (`0b74219` plus `6787542`)
 
 The tables show the first `just footprint --binary … --baseline … --json` run on an Apple M4 Pro
 with macOS 27.2.1 arm64, hc 0.1.19 and Python 3.15.3. Both release binaries came from the main

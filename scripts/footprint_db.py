@@ -4,7 +4,8 @@
 JSON v1 samples an empty project, two batches, then supervisor restart and retry.
 Each sample gives SQLite table rows, retained and visible reports, and regular
 file bytes under XDG_STATE_HOME. SQLite includes tasks.db and its sidecars.
-Managed adds attempt evidence and other state files. Total adds hc state.
+Managed adds any remaining receipts and other state files. Total adds hc state.
+Completed fake attempts must leave no private receipt files or directories.
 Growth is the byte delta and delta per new completion for each interval.
 Allocated bytes use st_blocks, excluding directory metadata. No purge is run.
 """
@@ -69,13 +70,13 @@ class Core:
     def run(self, *args):
         proc = subprocess.run(args, env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=20)
-        command = " ".join(map(str, args))
+        command = Path(args[0]).name
         if proc.returncode:
-            raise RuntimeError(f"{command} failed: {proc.stderr or proc.stdout or proc.returncode}")
+            raise RuntimeError(f"{command} failed with exit code {proc.returncode}")
         try:
             result = json.loads(proc.stdout)
         except ValueError as exc:
-            raise RuntimeError(f"{command} returned invalid JSON: {proc.stderr or exc}") from exc
+            raise RuntimeError(f"{command} returned invalid JSON: {exc}") from exc
         require(isinstance(result, dict) and "error" not in result, f"{command} returned an invalid response")
         return result
 
@@ -169,7 +170,7 @@ def batch(core, receipts, stop):
                 require(not {"failed", "cancelled"} & states.keys(), f"job failed: {states}")
                 if states == {"succeeded": target}:
                     break
-                pending = db.execute("SELECT id,terminal,state,reason FROM attempts WHERE finished_ms IS NULL").fetchall()
+                pending = db.execute("SELECT id,terminal,state FROM attempts WHERE finished_ms IS NULL").fetchall()
                 if any(row[2] == "unknown" for row in pending) or time.monotonic() >= deadline:
                     raise RuntimeError(f"waiting for {target} completions: {states}, pending: {pending}")
                 time.sleep(0.15)
@@ -178,24 +179,37 @@ def batch(core, receipts, stop):
 def history(db, receipts):
     n = len(receipts)
     require(db.execute("PRAGMA application_id").fetchone() == (0x434F5247,), "not the Corgi database")
-    rows = {name: db.execute('SELECT count(*) FROM "' + name.replace('"', '""') + '"').fetchone()[0]
-            for name, in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-    # Saved, reserved, launched, running and succeeded, plus the first report's read event.
-    expected = dict(projects=1, requests=n, tasks=n, attempts=n, events=5 * n + bool(n), scheduler=1,
-                    workspaces=0, task_edges=0, worktree_leases=0, consumer_cursors=0)
+    require(db.execute("PRAGMA user_version").fetchone() == (2,), "expected Corgi schema v2")
+    # Count only the history under test. Other tables may change independently.
+    expected = dict(projects=1, requests=n, tasks=n, attempts=n, events=5 * n + bool(n))
+    rows = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in expected}
     require(rows == expected, f"unexpected SQLite retention: {rows}, expected {expected}")
+    events = {}
+    for request, kind in db.execute("SELECT request_id, kind FROM events WHERE project_id=1 ORDER BY sequence"):
+        events.setdefault(request, []).append(json.loads(kind))
     reports = {}
     results = db.execute("""
-        SELECT r.id, t.id, a.id, r.submission_key, r.body, a.report, a.read_ms IS NULL
+        SELECT r.id, t.id, a.id, r.submission_key, r.body, a.report, a.read_ms IS NULL, r.unread
         FROM requests r JOIN tasks t ON t.request_id=r.id JOIN attempts a ON a.task_id=t.id
         WHERE r.state='succeeded' AND a.state='succeeded' AND r.project_id=1
+          AND t.provider='fake' AND t.parent_id IS NULL AND a.session IS NULL
+          AND r.worker_provider IS NULL AND r.lead_provider IS NULL
+          AND a.finished_ms IS NOT NULL AND a.terminal IS NOT NULL
           AND r.caller='footprint' AND r.route='direct' AND r.fake='complete'
         ORDER BY r.id
     """)
-    for i, (request, task, attempt, key, body, report, unread) in enumerate(results, 1):
+    for i, (request, task, attempt, key, body, report, unread, count) in enumerate(results, 1):
         saved = receipts[i - 1]
         require((request, task, key, body) == (saved["request"], saved["task"], str(i), f"small job {i:06}")
-                and report and unread == (i != 1), f"job {i} or its read state was lost or changed")
+                and report == f"Fake task {task} completed (attempt {attempt})"
+                and count == unread == (i != 1), f"job {i} or its read state was lost or changed")
+        # Reserve and launch both record starting, followed by the handshake and final report.
+        expected_events = ["saved"] + [
+            {"task_changed": dict(task=task, attempt=attempt, state=state)}
+            for state in ("starting", "starting", "running", "succeeded")]
+        if not unread:
+            expected_events.append({"read": dict(attempt=attempt)})
+        require(events.get(request) == expected_events, f"job {i} lost or changed events")
         reports[request] = (attempt, report, bool(unread))
     require(len(reports) == n, f"retained {len(reports)} of {n} completed reports")
     return rows, reports
@@ -225,17 +239,17 @@ def files(path):
 
 
 def footprint(core, reports):
-    evidence = {core.store / f"attempt-{attempt}" / name for attempt, _, _ in reports.values()
-                for name in ("launch", "runner", "outcome")}
+    directories = {core.store / f"attempt-{attempt}" for attempt, _, _ in reports.values()}
+    remaining = {child for child in core.store.iterdir() if child in directories}
+    evidence = 0
     groups = ("db", "wal", "shm", "journal", "evidence", "other", "hc")
     sizes = {kind: dict.fromkeys(groups, 0) for kind in ("bytes", "allocated_bytes")}
     sidecars = {"tasks.db": "db", "tasks.db-wal": "wal", "tasks.db-shm": "shm", "tasks.db-journal": "journal"}
     for path, info in files(core.state):
         if core.session in path.parents:
             group = "hc"
-        elif path in evidence:
-            require(info.st_size > 0, f"empty evidence: {path}")
-            evidence.remove(path)
+        elif path.parent in remaining and path.name in ("launch", "runner", "outcome", "control"):
+            evidence += 1
             group = "evidence"
         elif core.store in path.parents:
             require(path.parent == core.store and path.name in sidecars, f"unexpected history file: {path}")
@@ -244,13 +258,14 @@ def footprint(core, reports):
             group = "other"
         sizes["bytes"][group] += info.st_size
         sizes["allocated_bytes"][group] += info.st_blocks * 512
-    require(not evidence, f"missing {len(evidence)} evidence files")
     require(sizes["bytes"]["db"] and sizes["bytes"]["hc"], "missing database or core state")
     for values in sizes.values():
         values["sqlite"] = sum(values[k] for k in sidecars.values())
         values["managed"] = values["sqlite"] + values["evidence"] + values["other"]
         values["total"] = values["managed"] + values["hc"]
-    return dict(evidence_files=3 * len(reports), **sizes)
+    require(not remaining, f"completed attempts left {len(remaining)} directories and {evidence} evidence files "
+            f"({sizes['allocated_bytes']['evidence']} allocated bytes)")
+    return dict(evidence_files=evidence, evidence_directories=len(remaining), **sizes)
 
 
 def counts(reports):
@@ -301,7 +316,7 @@ def measure(core, jobs):
     retry, _ = sample(core, receipts, reports)
     require(end["bytes"]["managed"] == retry["bytes"]["managed"], "retry changed managed size")
     return dict(schema_version=1, binary=str(core.binary), jobs=jobs, snapshot_limit=WINDOW,
-                retention="No automatic purge. Completed history and attempt files grow without a bound.",
+                retention="SQLite history is unbounded. Completed fake attempts left no private receipts.",
                 supervisor_restarted=True, retry_idempotent=True,
                 samples=dict(empty=empty, mid=mid, end=end, after_retry=retry),
                 growth=dict(first=growth(empty, mid), second=growth(mid, end), overall=growth(empty, end)))

@@ -2,7 +2,8 @@
 //! that lock while a crashed writer might still have independent runners.
 
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{FlockOperation, OFlags, flock};
+use rustix::fd::AsFd;
+use rustix::fs::{CWD, FlockOperation, Mode, OFlags, flock, openat};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -75,15 +76,22 @@ pub(crate) fn publish(dir: &Path, name: &str, bytes: &[u8], replace: bool) -> Re
 const MAX_RECORD_BYTES: usize = 2 * 6 * corgi_tasks::MAX_TEXT_BYTES + 65536;
 
 pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-    {
-        Ok(f) => f,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+    open_record(CWD, path)?
+        .map(|file| read_record(&file).map(|(_, data)| data))
+        .transpose()
+}
+
+pub(crate) fn open_record(parent: impl AsFd, path: &Path) -> Result<Option<File>> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = match openat(parent, path, flags, Mode::empty()) {
+        Ok(fd) => File::from(fd),
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+    Ok(Some(file))
+}
+
+pub(crate) fn read_record(file: &File) -> Result<(fs::Metadata, Vec<u8>)> {
     let meta = file.metadata()?;
     ensure!(
         meta.is_file() && meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0,
@@ -92,7 +100,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut data = Vec::new();
     file.take(MAX_RECORD_BYTES as u64 + 1).read_to_end(&mut data)?;
     ensure!(data.len() <= MAX_RECORD_BYTES, "oversized private record");
-    Ok(Some(data))
+    Ok((meta, data))
 }
 
 pub(crate) struct State {

@@ -6,6 +6,7 @@
 
 mod ipc;
 mod provider;
+mod receipts;
 mod reconcile;
 mod runner;
 mod scheduler;

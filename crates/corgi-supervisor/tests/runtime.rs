@@ -192,6 +192,18 @@ mod unix {
         }
 
         fn observe(&mut self, id: AttemptId, o: Observation, _: i64) -> Result<()> {
+            // Simulate an ignored observation, then a crash before commit.
+            if id == AttemptId(8) && matches!(o, Observation::Succeeded { .. }) {
+                let marker = self.path.with_extension("retry");
+                if !marker.exists() {
+                    fs::write(marker, b"ignored")?;
+                    return Ok(());
+                }
+                if fs::read(&marker)? == b"ignored" {
+                    fs::write(marker, b"retry")?;
+                    process::exit(8)
+                }
+            }
             let row = self.row(id)?;
             match o {
                 Observation::Launched { terminal } => {
@@ -211,7 +223,13 @@ mod unix {
                 Observation::Failed { .. } => row.state = TaskState::Failed,
                 Observation::Unknown { reason } => row.state = TaskState::Unknown { reason },
             }
-            self.save()
+            let crash = id == AttemptId(9) && row.state == TaskState::Succeeded;
+            self.save()?;
+            if crash {
+                // Commit succeeded but cleanup never ran.
+                process::exit(9)
+            }
+            Ok(())
         }
     }
 
@@ -329,6 +347,7 @@ mod unix {
         let socket = Transport::Socket(core.dir.path().join("r/herdr-core/hic.sock"));
         let state = core.dir.path().join("state");
         let db = state.join("tasks").join(&id).join("tasks.db");
+        let attempt = |n| db.parent().unwrap().join(format!("attempt-{n}"));
         let (left, right) = tokio::join!(
             call(&session, &state, Command::Health),
             call(&socket, &state, Command::Health)
@@ -418,6 +437,14 @@ mod unix {
         let rows = Fixture::open(&db)?.rows;
         assert!(!client.get(rows[1].terminal.as_ref().unwrap()).await?.is_live());
         assert_eq!(rows[2].state, TaskState::Running);
+        call(&socket, &state, Command::Health).await?;
+        for n in [1, 2, 5, 6] {
+            assert!(!attempt(n).try_exists()?);
+        }
+        for n in [3, 4] {
+            assert!(attempt(n).join("runner").is_file());
+            assert!(attempt(n).join("launch").is_file());
+        }
         call(&socket, &state, submit(7, Fake::Complete)).await?;
         stopped(&client).await?;
         call(&socket, &state, Command::Health).await?;
@@ -432,13 +459,27 @@ mod unix {
             sleep(Duration::from_millis(50)).await;
         }
         call(&socket, &state, Command::Health).await?;
-        until(&db, |a| a[7].state == TaskState::Succeeded).await?;
+        stopped(&client).await?;
+        assert_eq!(Fixture::open(&db)?.rows[7].state, TaskState::Running);
+        for name in ["launch", "runner", "outcome"] {
+            assert!(attempt(8).join(name).is_file());
+        }
+        call(&socket, &state, Command::Health).await?;
+        until(&db, |a| a[7].state == TaskState::Succeeded && !attempt(8).exists()).await?;
         let all = terminals(&client).await?;
         assert_eq!(all.iter().filter(|t| t.labels.contains_key("corgi.attempt")).count(), 7);
         assert!(
             !all.iter()
                 .any(|t| t.labels.get("corgi.attempt").is_some_and(|a| a == "7"))
         );
+        call(&socket, &state, submit(9, Fake::Complete)).await?;
+        stopped(&client).await?;
+        assert_eq!(Fixture::open(&db)?.rows[8].state, TaskState::Succeeded);
+        let leftover = fs::read(attempt(9).join("outcome"))?;
+        call(&socket, &state, submit(10, Fake::Complete)).await?;
+        until(&db, |a| a[9].state == TaskState::Succeeded && !attempt(10).exists()).await?;
+        assert_eq!(fs::read(attempt(9).join("outcome"))?, leftover);
+        assert!(!core.dir.path().join("should-not-exist").exists());
         eprintln!("isolated supervisor and fake runner recovery passed");
         Ok(())
     }

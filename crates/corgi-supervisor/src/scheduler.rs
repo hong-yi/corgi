@@ -1,8 +1,9 @@
 //! Reconcile every outstanding reservation before dispatching new work.
 //! Only a fresh reservation enters launch. A lost RPC reply does not.
 
+use crate::receipts::{Receipts, open_core};
 use crate::reconcile::{decide, unknown};
-use crate::runner::{Evidence, deliver, prepare};
+use crate::runner::{deliver, prepare};
 use crate::state::State;
 use crate::{RPC, connect, now};
 use anyhow::{Result, ensure};
@@ -76,15 +77,18 @@ async fn cycle(
         let list: List = timeout(RPC, client.call_as("terminal.list", params)).await??;
         lists.insert(id, list.terminals);
     }
+    let mut count = 0;
     if !pending.is_empty() {
+        let core = open_core(&state.core)?;
+        let mut completed = Vec::new();
         // Intake may have committed a cancellation during the RPCs.
         let mut writer = store.borrow_mut();
         for active in writer.active_attempts()? {
             let id = active.launch.attempt;
             let dir = directory(state, id);
-            let evidence = Evidence::read(&dir);
+            let evidence = Receipts::read(&core, id);
             let decision = match (&evidence, lists.get(&id)) {
-                (Ok(e), Some(terms)) => decide(&active, terms, e, starting.contains_key(&id)),
+                (Ok((e, _)), Some(terms)) => decide(&active, terms, e, starting.contains_key(&id)),
                 _ => unknown("Missing or invalid private attempt evidence"),
             };
             for observation in decision.observations {
@@ -95,8 +99,10 @@ async fn cycle(
                 }
                 writer.observe(id, observation, now())?;
             }
-            if let Some(control) = decision.control
-                && let Some(runner) = evidence?.runner
+            if decision.cleanup {
+                completed.push((id, evidence?.1));
+            } else if let Some(control) = decision.control
+                && let Some(runner) = evidence?.0.runner
                 && let Err(e) = deliver(&dir, &runner, control)
             {
                 // Leave the intent pending for retry without holding up
@@ -104,9 +110,18 @@ async fn cycle(
                 eprintln!("Could not deliver control to attempt {}: {e}", id.0);
             }
         }
+        // observe commits before returning, but can ignore stale observations.
+        // Use the existing capacity check to confirm the attempt really closed.
+        let remaining = writer.active_attempts()?;
+        count = remaining.len();
+        for (id, files) in completed {
+            if !remaining.iter().any(|a| a.launch.attempt == id) {
+                // A failure here can only leave redundant private files.
+                let _ = files.remove(&core);
+            }
+        }
     }
 
-    let mut count = store.borrow().active_attempts()?.len();
     while count < MAX_ACTIVE && client.is_open() {
         let Some(job) = store.borrow_mut().reserve_next(now())? else {
             break;

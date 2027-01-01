@@ -1,5 +1,6 @@
 """Run with python3 scripts/test_footprint_db.py. No hc or release binary required."""
 
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -90,21 +91,30 @@ class Measurements(unittest.TestCase):
         for suffix in ("-wal", "-shm", "-journal"):
             (store / ("tasks.db" + suffix)).write_bytes(b"12")
         reports = {i: (i, "report", True) for i in (1, 2)}
-        for i in reports:
-            folder = store / f"attempt-{i}"
-            folder.mkdir()
-            for name in ("launch", "runner", "outcome"):
-                (folder / name).write_bytes(b"abc")
         end = dict(completed=2, **probe.footprint(self.core, reports))
         self.assertEqual(end["bytes"]["sqlite"], 14)
-        self.assertEqual(end["bytes"]["managed"], 32)
-        self.assertEqual(end["bytes"]["total"], 36)
-        self.assertEqual(end["evidence_files"], 6)
+        self.assertEqual(end["bytes"]["managed"], 14)
+        self.assertEqual(end["bytes"]["total"], 18)
+        self.assertEqual(end["evidence_files"], 0)
+        self.assertEqual(end["evidence_directories"], 0)
         growth = probe.growth(empty, end)
-        self.assertEqual(growth["bytes_per_completed"]["managed"], 12)
-        self.assertEqual(growth["bytes_per_completed"]["evidence"], 9)
-        (folder / "runner").unlink()
-        with self.assertRaisesRegex(RuntimeError, "missing 1 evidence"):
+        self.assertEqual(growth["bytes_per_completed"]["managed"], 3)
+        self.assertEqual(growth["allocated_bytes_per_completed"]["evidence"], 0)
+
+    def test_probe_rejects_leftovers_without_removing_them(self):
+        self.core.db.write_bytes(b"database")
+        reports = {1: (7, "report", True)}
+        folder = self.core.store / "attempt-7"
+        folder.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "1 directories and 0 evidence files"):
+            probe.footprint(self.core, reports)
+        for name in ("launch", "runner", "outcome", "control"):
+            (folder / name).write_bytes(b"abc")
+        with self.assertRaisesRegex(RuntimeError, "4 evidence files"):
+            probe.footprint(self.core, reports)
+        self.assertEqual((folder / "control").read_bytes(), b"abc")
+        (folder / "alias").symlink_to(self.core.db)
+        with self.assertRaisesRegex(RuntimeError, "unexpected file"):
             probe.footprint(self.core, reports)
 
     def test_retention_is_independent_of_snapshot(self):
@@ -125,22 +135,30 @@ class Measurements(unittest.TestCase):
         self.assertFalse(self.core.db.exists())
         writer = sqlite3.connect(self.core.db)
         self.addCleanup(writer.close)
-        schema = Path(__file__).resolve().parents[1] / "crates/corgi-store/src/schema.sql"
-        writer.executescript(schema.read_text() + """
+        store = Path(__file__).resolve().parents[1] / "crates/corgi-store/src"
+        writer.executescript((store / "schema.sql").read_text())
+        writer.executescript((store / "v2.sql").read_text())
+        writer.executescript("""
             PRAGMA application_id=0x434F5247;
+            PRAGMA user_version=2;
+            CREATE TABLE unrelated (id INTEGER);
+            INSERT INTO unrelated VALUES (1);
             INSERT INTO projects VALUES (1, 'test', '/', 0);
-            INSERT INTO requests VALUES (1, 1, 'footprint', '1', 'small job 000001', 'direct',
-                                         'complete', 'succeeded', 0);
-            INSERT INTO tasks VALUES (1, 1, 'fake');
-            INSERT INTO attempts (id,task_id,state,report,read_ms,reserved_ms,finished_ms)
-            VALUES (1,1,'succeeded','done',1,0,1);
+            INSERT INTO requests (id,project_id,caller,submission_key,body,route,fake,state,saved_ms)
+            VALUES (1,1,'footprint','1','small job 000001','direct','complete','succeeded',0);
+            INSERT INTO tasks (id,request_id,provider) VALUES (1,1,'fake');
+            INSERT INTO attempts (id,task_id,state,terminal,report,read_ms,reserved_ms,finished_ms)
+            VALUES (1,1,'succeeded','t2','Fake task 1 completed (attempt 1)',1,0,1);
         """)
-        event = """INSERT INTO events(project_id, request_id, kind, recorded_ms) VALUES (1,1,'"saved"',0)"""
+        event = "INSERT INTO events(project_id, request_id, kind, recorded_ms) VALUES (1,1,?,0)"
+        kinds = ["saved", *[{"task_changed": dict(task=1, attempt=1, state=state)}
+                            for state in ("starting", "starting", "running", "succeeded")],
+                 {"read": {"attempt": 1}}]
         receipts = [dict(request=1, task=1)]
         with writer:
-            writer.executemany(event, [()] * 6)
+            writer.executemany(event, [(json.dumps(kind),) for kind in kinds])
         with probe.reader(self.core.db) as db:
-            self.assertEqual(probe.history(db, receipts)[1], {1: (1, "done", False)})
+            self.assertEqual(probe.history(db, receipts)[1], {1: (1, "Fake task 1 completed (attempt 1)", False)})
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute("UPDATE attempts SET read_ms=NULL")
         with writer:
@@ -149,7 +167,13 @@ class Measurements(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "read state"):
                 probe.history(db, receipts)
         with writer:
-            writer.execute(event)
+            writer.execute("UPDATE attempts SET read_ms=1")
+            writer.execute("UPDATE events SET kind=? WHERE sequence=3", (json.dumps("saved"),))
+        with probe.reader(self.core.db) as db:
+            with self.assertRaisesRegex(RuntimeError, "changed events"):
+                probe.history(db, receipts)
+        with writer:
+            writer.execute(event, (json.dumps("saved"),))
         with probe.reader(self.core.db) as db:
             with self.assertRaisesRegex(RuntimeError, "unexpected SQLite retention"):
                 probe.history(db, receipts)

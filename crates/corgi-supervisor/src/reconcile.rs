@@ -10,12 +10,13 @@ use hc_proto::Terminal;
 pub(crate) struct Decision {
     pub observations: Vec<Observation>,
     pub control: Option<Control>,
+    pub cleanup: bool,
 }
 
 pub(crate) fn unknown(reason: &str) -> Decision {
     Decision {
         observations: vec![Observation::Unknown { reason: reason.into() }],
-        control: None,
+        ..Decision::default()
     }
 }
 
@@ -114,21 +115,30 @@ pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evid
         }
         let settled = provider::settled(launch.route, observation);
         if cancel && (settled || (*observation == Observation::Cancelled && delivered == active.control)) {
+            // When cancellation wins a race the provider's report isn't in SQLite.
+            result.cleanup = *observation == Observation::Cancelled;
             result.observations.push(Observation::Cancelled);
         } else if cancel || *observation == Observation::Cancelled {
             return unknown("Conflicting provider cancellation evidence");
         } else if settled {
+            result.cleanup = true;
             result.observations.push(observation.clone());
         } else {
             result.observations.push(provider::invalid());
         }
     } else if cancel {
+        // A stopped fake can satisfy cancellation without a clean receipt.
+        // Keep its files in that case, even though the slot is released.
+        result.cleanup = clean
+            && delivered == Some(Control::Cancel)
+            && evidence.outcome.as_ref().is_some_and(|m| m.value == Outcome::Cancelled);
         result.observations.push(Observation::Cancelled);
     } else if clean
         && evidence.outcome.as_ref().is_some_and(|m| m.value == Outcome::Complete)
         && active.control == gate(launch.fake)
         && delivered == active.control
     {
+        result.cleanup = true;
         result.observations.push(Observation::Succeeded {
             report: format!("Fake task {} completed (attempt {})", launch.task.0, launch.attempt.0),
         });
@@ -194,6 +204,7 @@ mod tests {
     }
 
     fn ambiguous(d: Decision) {
+        assert!(!d.cleanup);
         assert_eq!(d.control, None);
         assert!(matches!(&d.observations[..], [Observation::Unknown { .. }]), "{d:?}");
     }
@@ -222,7 +233,7 @@ mod tests {
         let (active, _, _) = worker();
         let mut launch = active.launch;
         let base = tempfile::tempdir().unwrap();
-        let dir = base.path().join("attempt");
+        let dir = base.path().join("attempt-8");
         launch.root = format!("/{}", "\x01".repeat(MAX_TEXT_BYTES - 1));
         launch.job.as_mut().unwrap().text = format!("jobdata{}", "\\".repeat(MAX_TEXT_BYTES - 7));
         let (argv, params) = prepare(&dir, &launch).unwrap();
@@ -234,7 +245,9 @@ mod tests {
             dir.join("launch").metadata().unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert!(Evidence::read(&dir).unwrap().manifest.launch == launch);
+        let core = std::fs::File::open(base.path()).unwrap();
+        let (evidence, _) = crate::receipts::Receipts::read(&core, launch.attempt).unwrap();
+        assert!(evidence.manifest.launch == launch);
         assert!(prepare(&dir, &launch).is_err());
         launch.job.as_mut().unwrap().text.push('!');
         assert!(prepare(&base.path().join("oversized"), &launch).is_err());
@@ -248,6 +261,7 @@ mod tests {
             check(&e).observations.as_slice(),
             [Observation::Running { .. }, Observation::Completed { session, report }] if session == "session" && report == "done"
         ));
+        assert!(check(&e).cleanup);
         e.outcome.as_mut().unwrap().value = Outcome::Provider(Observation::Planned {
             session: "session".into(),
             report: "bad".into(),
@@ -257,9 +271,11 @@ mod tests {
             check(&e).observations.as_slice(),
             [_, Observation::Failed { .. }]
         ));
+        assert!(!check(&e).cleanup);
         e.outcome.as_mut().unwrap().value = Outcome::Complete;
         ambiguous(check(&e));
         e.outcome.as_mut().unwrap().value = Outcome::Provider(Observation::Failed { report: "error".into() });
+        assert!(check(&e).cleanup);
         e.manifest.launch.job.as_mut().unwrap().text.push('!');
         ambiguous(check(&e));
     }
@@ -272,6 +288,7 @@ mod tests {
         let check = |t: &Terminal, e: &Evidence| decide(&active, std::slice::from_ref(t), e, false);
         // Completion raced the cancellation before control delivery.
         assert_eq!(check(&term, &e).observations, [Observation::Cancelled]);
+        assert!(!check(&term, &e).cleanup);
         let mut receipt = e.outcome.take().unwrap();
         ambiguous(check(&term, &e));
         term.state = "live".into();
@@ -285,6 +302,7 @@ mod tests {
             value: Control::Cancel,
         });
         assert_eq!(check(&term, &e).observations, [Observation::Cancelled]);
+        assert!(check(&term, &e).cleanup);
         term.signal = Some(9);
         ambiguous(check(&term, &e));
         term.signal = None;
@@ -370,6 +388,8 @@ mod tests {
         assert_eq!(d.control, Some(Control::Cancel));
         assert!(d.observations.is_empty());
         assert_eq!(check(&finished, &e).observations, [Observation::Cancelled]);
+        assert!(!check(&finished, &e).cleanup);
+        assert!(!d.cleanup);
         ambiguous(decide(&active, &[term.clone(), finished], &e, false));
         term.pid = Some(732);
         ambiguous(check(&term, &e));

@@ -93,11 +93,13 @@ list per outstanding ID every 500 ms, with a three-second RPC deadline.
 Local IPC allows eight simultaneous sessions with a three-second session
 deadline and a four-byte big-endian length before each bounded JSON frame.
 
-Keep the private attempt directories alongside the database. Their launch,
-runner, control and outcome records allow recovery after either side of
-launch and while the supervisor is down. A missing or conflicting identity
-stays unresolved until matching evidence appears. No replay or automatic
-cleanup of history is provided. The trust boundary is the local Unix user.
+Private launch, runner, control and outcome records support recovery while
+an attempt is unresolved. After committing a matching clean result, the
+supervisor confirms the attempt left the active set and removes only its
+verified records and empty directory. SQLite retains the history. Conflicting
+evidence, unexpected files or a crash after commit can leave private files
+behind. There is no startup sweep or idle retry. The trust boundary is the
+local Unix user.
 
 `cargo test -p corgi-supervisor` includes a self-hosting test executable with
 a scratch core and a file-backed test store. It exercises supervisor and fake
