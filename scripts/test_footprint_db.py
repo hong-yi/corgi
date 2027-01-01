@@ -138,9 +138,10 @@ class Measurements(unittest.TestCase):
         store = Path(__file__).resolve().parents[1] / "crates/corgi-store/src"
         writer.executescript((store / "schema.sql").read_text())
         writer.executescript((store / "v2.sql").read_text())
+        writer.executescript((store / "v3.sql").read_text())
         writer.executescript("""
             PRAGMA application_id=0x434F5247;
-            PRAGMA user_version=2;
+            PRAGMA user_version=3;
             CREATE TABLE unrelated (id INTEGER);
             INSERT INTO unrelated VALUES (1);
             INSERT INTO projects VALUES (1, 'test', '/', 0);
@@ -161,7 +162,14 @@ class Measurements(unittest.TestCase):
             self.assertEqual(probe.history(db, receipts)[1], {1: (1, "Fake task 1 completed (attempt 1)", False)})
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute("UPDATE attempts SET read_ms=NULL")
+        for source, verify in ((1, 0), (None, 1)):
+            with writer:
+                writer.execute("UPDATE requests SET source_attempt=?, verification=?", (source, verify))
+            with probe.reader(self.core.db) as db:
+                with self.assertRaisesRegex(RuntimeError, "retained 0 of 1"):
+                    probe.history(db, receipts)
         with writer:
+            writer.execute("UPDATE requests SET source_attempt=NULL, verification=0")
             writer.execute("UPDATE attempts SET read_ms=NULL")
         with probe.reader(self.core.db) as db:
             with self.assertRaisesRegex(RuntimeError, "read state"):

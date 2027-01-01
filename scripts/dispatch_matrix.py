@@ -185,14 +185,22 @@ class Matrix(Core):
         self.pairs()
         check(len(self.calls()) == 2 * len(PROVIDERS) ** 2, "duplicated turn")
 
-        for case, diagnostic in (("malformed", "invalid"), ("delegate", "delegation")):
-            print(f"reject {case}", flush=True)
-            failed, = self.wait(self.submit(case, "claude", body=fixture.CANARY + " " + case), "failed")
-            check(failed["state"] == "failed" and diagnostic in (failed["report"] or "").lower()
-                  and not failed.get("session")
-                  and fixture.RAW not in failed["report"], "bad failure evidence")
+        for name in PROVIDERS:
+            for case, diagnostic in (("malformed", "invalid"), ("delegate", "delegation")):
+                print(f"{name} reject {case}", flush=True)
+                before = len(self.calls())
+                receipt = self.submit(f"{name}-{case}", name, body=fixture.CANARY + " " + case)
+                failed, = self.wait(receipt, "failed")
+                check([call[:2] for call in self.calls()[before:]] == [[name, "worker"]],
+                      "missing or repeated rejected turn")
+                check(failed["id"] == receipt["task"] and failed["provider"] == name
+                      and failed["state"] == "failed" and diagnostic in (failed["report"] or "").lower()
+                      and not failed.get("session") and fixture.RAW not in failed["report"]
+                      and fixture.CANARY not in failed["report"], "bad failure evidence")
+                self.terminal(failed, receipt["request"], "worker")
 
         self.recovery(supervisor)
+        check(not any(self.store.glob("attempt-*")), "settled attempts left private receipts")
         check(all(not alive(int(pid)) and not Path(home).exists() for _, _, _, pid, home in self.calls()),
               "fixture process or provider home survived")
         check(all(fixture.RAW.encode() not in path.read_bytes()
@@ -201,6 +209,7 @@ class Matrix(Core):
 
     def recovery(self, supervisor):
         print("busy lead, direct dispatch and cancellation", flush=True)
+        before = len(self.calls())
         held = self.submit("cancel", "pi", "claude", fixture.CANARY + " hold")
         planner, = self.wait(held, "planning", ["claude", "planner"])
         self.terminal(planner, held["request"], "planner", live=True)
@@ -230,9 +239,8 @@ class Matrix(Core):
 
         print("supervisor restart, recovery and retry", flush=True)
         calls = self.calls()
-        check([call[:2] for call in calls[2 * len(PROVIDERS) ** 2:]] == [
-            ["claude", "worker"], ["claude", "worker"], ["claude", "planner"],
-            ["claude", "worker"], ["pi", "worker"], ["codex", "worker"],
+        check([call[:2] for call in calls[before:]] == [
+            ["claude", "planner"], ["claude", "worker"], ["pi", "worker"], ["codex", "worker"],
         ], "unexpected fixture turns")
         term = self.hc("get", supervisor)
         check(term["state"] == "live" and term["labels"].get("corgi.supervisor") == self.id
@@ -245,6 +253,8 @@ class Matrix(Core):
         while self.hc("get", worker["terminal"])["state"] != "finished":
             check(time.monotonic() < deadline, "runner did not finish independently")
             time.sleep(0.1)
+        check((self.store / f"attempt-{worker['attempt']}" / "outcome").is_file(),
+              "runner lost the result before supervisor recovery")
         check(self.supervisor() != supervisor, "supervisor did not restart")
         check(recover() == receipt, "retry changed recovered receipt")
         done, = self.success(receipt, "codex")

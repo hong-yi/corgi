@@ -44,9 +44,15 @@ jobs:
         run: cargo test --workspace
       - name: Offline footprint tests
         run: python3 -B -m unittest discover -s scripts -p 'test_footprint*.py'
-      - name: Build with fixture providers
-        # Select the adapter crate too. It is a transitive dependency of corgi-tui.
-        run: cargo build --locked -p corgi-tui --features corgi-adapters/fixture-providers -p corgi-adapters
+      - name: Check approved handoffs with fixture providers
+        run: |
+          cargo test --locked -p corgi-tui --features fixture-providers --test e2e \
+            managed_cli_follow_up_shares_one_report_only_after_approval -- --exact
+      - name: Check managed history and receipt cleanup
+        timeout-minutes: 4
+        run: |
+          cargo build --locked -p corgi-tui --features fixture-providers
+          python3 -B scripts/footprint_db.py --binary target/debug/corgi --jobs 72
       - name: Offline dispatch matrix
         timeout-minutes: 4
         run: python3 -B scripts/dispatch_matrix.py --binary target/debug/corgi

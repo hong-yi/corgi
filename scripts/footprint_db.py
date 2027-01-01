@@ -179,7 +179,7 @@ def batch(core, receipts, stop):
 def history(db, receipts):
     n = len(receipts)
     require(db.execute("PRAGMA application_id").fetchone() == (0x434F5247,), "not the Corgi database")
-    require(db.execute("PRAGMA user_version").fetchone() == (2,), "expected Corgi schema v2")
+    require(db.execute("PRAGMA user_version").fetchone() == (3,), "expected Corgi schema v3")
     # Count only the history under test. Other tables may change independently.
     expected = dict(projects=1, requests=n, tasks=n, attempts=n, events=5 * n + bool(n))
     rows = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in expected}
@@ -194,6 +194,7 @@ def history(db, receipts):
         WHERE r.state='succeeded' AND a.state='succeeded' AND r.project_id=1
           AND t.provider='fake' AND t.parent_id IS NULL AND a.session IS NULL
           AND r.worker_provider IS NULL AND r.lead_provider IS NULL
+          AND r.source_attempt IS NULL AND r.verification=0
           AND a.finished_ms IS NOT NULL AND a.terminal IS NOT NULL
           AND r.caller='footprint' AND r.route='direct' AND r.fake='complete'
         ORDER BY r.id

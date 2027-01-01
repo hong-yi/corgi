@@ -11,6 +11,9 @@ publish.workspace = true
 name = "corgi"
 path = "src/main.rs"
 
+[features]
+fixture-providers = ["dep:corgi-adapters", "corgi-adapters/fixture-providers"]
+
 [dependencies]
 corgi-tasks = { path = "../corgi-tasks" }
 corgi-vt.workspace = true
@@ -29,6 +32,7 @@ toml = "0.8"
 serde_ignored = "0.1"
 
 [target.'cfg(unix)'.dependencies]
+corgi-adapters = { path = "../corgi-adapters", optional = true }
 corgi-store = { path = "../corgi-store" }
 corgi-supervisor = { path = "../corgi-supervisor" }
 rustix = { version = "1", features = ["fs"] }
@@ -40,4 +44,8 @@ workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rusqlite = { version = "0.40", default-features = false }
+tempfile = "3"
 

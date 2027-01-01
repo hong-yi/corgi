@@ -27,13 +27,17 @@ struct Core {
 
 impl Core {
     fn start(id: &str) -> Option<Core> {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("h").join(id);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self::start_in(id, dir)
+    }
+
+    fn start_in(id: &str, dir: PathBuf) -> Option<Core> {
         if Command::new(hc_bin()).arg("--version").output().is_err() {
             eprintln!("skipping: hc not installed");
             return None;
         }
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("h").join(id);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
         // The panes' shell: /bin/sh with a plain `$ ` prompt, the same on every machine. Core starts
         // shells as login shells, which take the system's prompt (with the host name in it: long
         // on CI machines, where it wraps in narrow panes). Commands (`-c …`) pass through.
@@ -80,6 +84,11 @@ impl Core {
         let out = Command::new(hc_bin())
             .args(args)
             .current_dir(&self.dir)
+            // In particular, teardown must never target the developer's terminal or socket.
+            .env_remove("HC_SCOPE")
+            .env_remove("HC_SOCKET")
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("HC_TERMINAL_SOCKET")
             .envs(self.env())
             // A core this starts gives its terminals this shell, as corgi's tests expect.
             .env("SHELL", self.shell())
@@ -3841,21 +3850,21 @@ impl Core {
             if ready(&requests) {
                 return requests;
             }
-            assert!(Instant::now() < end, "last project snapshot: {requests:#?}");
+            assert!(Instant::now() < end, "timed out waiting for managed requests");
             std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
 
 fn task_reply(out: std::process::Output, code: i32) -> serde_json::Value {
-    assert_eq!(out.status.code(), Some(code), "{out:?}");
-    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
-    assert_eq!(reply["reply"] == "error", code != 0, "{reply}");
+    assert_eq!(out.status.code(), Some(code));
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).expect("expected a JSON task reply");
+    assert_eq!(reply["reply"] == "error", code != 0);
     reply
 }
 
 #[test]
-fn managed_cli_keeps_probes_local_and_prompt_errors_private() {
+fn managed_cli_keeps_prompt_errors_private() {
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_corgi"))
             .env_clear()
@@ -3865,9 +3874,6 @@ fn managed_cli_keeps_probes_local_and_prompt_errors_private() {
             .output()
             .unwrap()
     };
-    // No hc or provider executable is on this PATH.
-    let providers = task_reply(run(&["providers"]), 0);
-    assert!(!providers.is_null());
     let invalid = run(&[
         "dispatch",
         "--project",
@@ -3889,11 +3895,25 @@ fn managed_cli_keeps_probes_local_and_prompt_errors_private() {
     assert!(!task_reply(invalid, 2).to_string().contains("private-instruction"));
 }
 
+// Production adapters can find installed clients even when PATH is empty.
+#[cfg(feature = "fixture-providers")]
 #[test]
 fn managed_cli_follow_up_shares_one_report_only_after_approval() {
-    let Some(core) = Core::start(&format!("fu{}", std::process::id())) else {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let Some(core) = Core::start_in(
+        &format!("fu{}", std::process::id()),
+        scratch.path().canonicalize().unwrap(),
+    ) else {
         return;
     };
+    // Keep the probed binary fixed even if another build replaces target/debug/corgi.
+    let binary = core.dir.join("corgi");
+    std::fs::copy(env!("CARGO_BIN_EXE_corgi"), &binary).unwrap();
     // The core itself must start without inherited credentials or provider paths.
     let hc = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|dir| dir.join(hc_bin()))
@@ -3903,12 +3923,12 @@ fn managed_cli_follow_up_shares_one_report_only_after_approval() {
     let fixture = |name: &str, script: &str| {
         let exe = core.dir.join(name);
         std::fs::write(&exe, script).unwrap();
-        std::fs::set_permissions(exe, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(exe, std::fs::Permissions::from_mode(0o700)).unwrap();
     };
     fixture(
         "claude",
         r#"#!/bin/sh
-if [ "$1" = --version ]; then echo '2.1.358 (Claude Code)'; exit; fi
+if [ "$1" = --version ]; then : > "$0.probe" && echo '2.1.358 (Claude Code)'; exit; fi
 case "$*" in *first-instruction*) exit 1;; esac
 case "$(/bin/cat)" in
   *original-prompt*) exit 1;;
@@ -3921,7 +3941,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"permission
     fixture(
         "codex",
         r#"#!/bin/sh
-if [ "$1" = --version ]; then echo 'codex-cli 0.180.0'; exit; fi
+if [ "$1" = --version ]; then : > "$0.probe" && echo 'codex-cli 0.180.0'; exit; fi
 case "$(/bin/cat)" in
   *original-prompt*|*first-instruction*|*fixture-session*|*'Fake task'*) exit 1;;
   *'Verification of T2 (reconstructed handoff)'*evidence*check) ;;
@@ -3932,8 +3952,10 @@ printf '%s\n' '{"type":"thread.started","thread_id":"check-session"}' '{"type":"
 "#,
     );
     let run = |args: &[&str], input: &str, code| {
-        let mut child = core
-            .task_command(args)
+        let mut child = Command::new(&binary)
+            .current_dir(&core.dir)
+            .arg("task")
+            .args(args)
             .env_clear()
             .envs(core.env())
             .env("SHELL", core.shell())
@@ -3959,10 +3981,24 @@ printf '%s\n' '{"type":"thread.started","thread_id":"check-session"}' '{"type":"
             if state == "succeeded" {
                 return snapshot["requests"].take();
             }
-            assert!(state != "failed" && Instant::now() < end, "{snapshot}");
+            assert!(state != "failed" && Instant::now() < end, "request {n} did not succeed");
             std::thread::sleep(Duration::from_millis(100));
         }
     };
+    let probes = run(&["providers"], "", 0);
+    for name in ["claude", "codex"] {
+        assert!(
+            core.dir.join(format!("{name}.probe")).is_file(),
+            "missing {name} fixture probe"
+        );
+        assert!(
+            probes["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["provider"] == name && p["available"] == true)
+        );
+    }
     run(&["create", "--name", "test"], "", 0);
     run(&["create", "--name", "other"], "", 0);
     run(
@@ -4224,10 +4260,8 @@ fn managed_clients_recover_one_attempt_across_core_and_supervisor_restarts() {
     assert_eq!(blocked[0]["text"], text);
     let runner = &blocked[0]["tasks"][0];
     let attempt = runner["attempt"].to_string();
-    let evidence = state
-        .join("tasks")
-        .join(health["core_id"].as_str().unwrap())
-        .join(format!("attempt-{attempt}"));
+    let store = state.join("tasks").join(health["core_id"].as_str().unwrap());
+    let evidence = store.join(format!("attempt-{attempt}"));
     let record = |file: &str| -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(evidence.join(file)).unwrap()).unwrap()
     };
@@ -4295,8 +4329,26 @@ fn managed_clients_recover_one_attempt_across_core_and_supervisor_restarts() {
     for h in [&a, &b] {
         h.wait_for("Report (unread)  Fake task", 15);
     }
-    assert_eq!(record("outcome")["runner"], record("runner"));
-    assert_eq!(record("outcome")["value"], "Complete");
+    // Once committed, the database owns the result and the private receipts are gone.
+    assert!(!evidence.try_exists().unwrap());
+    let db = rusqlite::Connection::open_with_flags(store.join("tasks.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap();
+    let report: String = db
+        .query_row(
+            "SELECT report FROM attempts WHERE id=?1 AND task_id=?2 AND terminal=?3
+             AND state='succeeded' AND finished_ms IS NOT NULL AND read_ms IS NULL",
+            rusqlite::params![
+                runner["attempt"].as_i64().unwrap(),
+                runner["id"].as_i64().unwrap(),
+                runner["terminal"].as_str().unwrap()
+            ],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        report,
+        format!("Fake task {} completed (attempt {attempt})", runner["id"])
+    );
     core.task(&["read", "--attempt", &attempt]);
     for h in [&mut a, &mut b] {
         h.wait_for("Report (read)", 10);
