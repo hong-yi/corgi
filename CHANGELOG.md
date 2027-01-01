@@ -7,6 +7,7 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ### Added
 
+- [Pinned GitHub PR reviews](docs/user/reviews.md) let you preview the exact diff and both commit SHAs with `corgi task review preview`, approve sharing with one worker using `dispatch --approve-share TOKEN` and check for stale reviews with `corgi task review check`.
 - Starting a local Claude Code or Codex lead generates both the Claude Code plugin and Codex TOML personas from the same built-in Markdown in corgi's state folder. Codex workers look for [project and user overrides](docs/user/projects.md#the-workers-personas) first, preferring TOML at each level.
 - [Managed projects](docs/user/projects.md#managed-projects) let you queue requests with `C-b i`, keep drafting and recover unread reports with `C-b I` or `corgi task history`. Fake jobs are the default on macOS and Linux.
 - On macOS, choose a real worker and optional planner with `F4`, review with `Ctrl-S` and confirm with `Ctrl-Y`, or use `corgi task dispatch --stdin` with a project, caller, key and worker. [Text turns](docs/user/projects.md#real-providers-on-macos) may incur charges. Sharing a report for follow-up or verification and [applying a worker patch](docs/user/worktrees.md#managed-worker-patches) require separate approvals.
@@ -14,6 +15,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ### Changed
 
+- `corgi task providers` reports real providers unavailable outside macOS. A matching CLI version reports `login_checked: false`. Login and quota remain unverified.
+- A [worker patch lease](docs/user/worktrees.md#managed-worker-patches) blocks removal in corgi's local worktree dialog, even after a manual Git unlock. It does not prevent edits or external deletion. `corgi task worktree --release` retains the files and branch.
 - New Claude Code and Codex leads are instructed to resolve [review guidance](docs/user/projects.md#trusted-reviews) from trusted sources and keep agents outside PR checkouts.
 - [Back up managed state before upgrading](docs/user/install.md#managed-project-upgrades). The supervisor migrates existing task databases to schema 3 with no automatic downgrade.
 - New Codex leads are asked to delegate every work request to visible `hc` workers, run up to four independent tasks in parallel, check results before starting dependent tasks, and answer quick questions and status requests directly. Claude Code still handles quick changes itself. Existing leads keep their original brief.

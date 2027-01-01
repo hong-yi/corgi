@@ -15,6 +15,32 @@ else:
 
 
 class ScratchTests(unittest.TestCase):
+    @patch.object(probe.sys, "platform", "linux")
+    @patch.object(probe.os, "kill")
+    def test_linux_zombie_and_live_process(self, kill):
+        with patch.object(Path, "read_bytes", autospec=True) as read:
+            read.return_value = b"42 (hc ) S \xff) Z 1 2 3"
+            self.assertFalse(probe.alive(42))
+            kill.assert_called_once_with(42, 0)
+            read.assert_called_once_with(Path("/proc/42/stat"))
+            read.return_value = b"42 (hc ) Z worker) S 1 2 3"
+            self.assertTrue(probe.alive(42))
+
+    @patch.object(probe.sys, "platform", "linux")
+    @patch.object(probe.os, "kill")
+    def test_unknown_proc_state_keeps_signal_result(self, kill):
+        for result in (PermissionError(), FileNotFoundError(), b"", b"42 (hc)", b"43 (hc) Z 1"):
+            with self.subTest(result=result), patch.object(Path, "read_bytes", side_effect=[result]):
+                self.assertTrue(probe.alive(42))
+
+    @patch.object(probe.sys, "platform", "darwin")
+    @patch.object(probe.os, "kill", side_effect=[None, ProcessLookupError()])
+    def test_signal_only_without_linux_procfs(self, kill):
+        with patch.object(Path, "read_bytes") as read:
+            self.assertTrue(probe.alive(42))
+            self.assertFalse(probe.alive(42))
+            read.assert_not_called()
+
     def test_private_environment_and_failure_cleanup(self):
         inherited = dict(HC_SESSION="other", HC_SOCKET="/other", HC_TERMINAL_SOCKET="/other",
                          HC_BIN="/other", HOME="/other", SECRET="private")

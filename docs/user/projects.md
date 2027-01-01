@@ -134,6 +134,8 @@ Ordinary startup neither starts the managed supervisor nor probes or calls provi
 
 Detach with `C-b d` and reopen to recover the draft, cursor and pending submission. For stable draft slots launch separate clients with `CORGI_DRAFT_CLIENT=left corgi` and `CORGI_DRAFT_CLIENT=right corgi`.
 
+Each client polls up to four managed projects at a time for the Agents view. Opening another project can stop updates for an older one, preferring idle projects with saved drafts. Its jobs continue. Reopen the composer or inbox from the same folder to refresh reports and resume polling. If all four views are busy saving or submitting, wait and retry.
+
 In the inbox use ↑/↓ to select, `n` for attention, `PgUp`/`PgDn` for details and `Enter` for a report. `c` copies the open report. Viewing leaves it unread. **`r` marks it read for everyone.** For fake attempts use `a` then `y` to approve, or `l` to release a hold. **`x` then `y` cancels the whole request**, including sibling tasks. Separate follow-ups keep running.
 
 ### Real providers on macOS

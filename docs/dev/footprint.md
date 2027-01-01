@@ -1,7 +1,9 @@
 # User footprint checkpoint
 
 Run on a quiet macOS or Linux host with Python 3, `hc` on PATH, `ps` and either `lsof` (macOS)
-or readable `/proc` (Linux). This is a manual release check. It adds no work to corgi, CI or `just check`.
+or readable `/proc` (Linux). The full baseline comparison is a manual release check outside
+`just check`. CI runs the offline footprint tests and a 72-job database probe with fixture providers
+to check managed history and receipt cleanup.
 
 ```sh
 just footprint

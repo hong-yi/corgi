@@ -127,7 +127,16 @@ corgi task list --project 1
 Press `F4` to pick a worker and optional planner, then `Ctrl-S` to review and `Ctrl-Y` to send.
 The chosen provider gets your text. A planner can send up to four derived tasks to the worker provider.
 Use only text you can share with both. corgi adds no project files or interactive tools.
-See [CLI examples, follow-ups and patch approval](docs/user/projects.md#use-the-cli).
+Run `corgi task providers` to check CLI versions. Linux reports real providers unavailable.
+On macOS, `login_checked: false` means login and quota are still unknown.
+
+For a [pinned GitHub PR review](docs/user/reviews.md), use `corgi task review preview` to inspect the
+base and head SHAs and the exact text. Only `dispatch --approve-share TOKEN` shares that diff with
+the chosen worker. Approve each review separately. Check for changes with `corgi task review check`.
+
+[Applying a worker patch](docs/user/worktrees.md#managed-worker-patches) needs separate approval.
+The lease blocks removal through corgi’s local worktree dialog. It cannot prevent edits or external
+deletion. Releasing it keeps the branch and files. See [CLI examples and follow-ups](docs/user/projects.md#use-the-cli).
 
 ## Agent personas
 

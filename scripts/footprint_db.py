@@ -53,6 +53,16 @@ def alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
+    if sys.platform == "linux":
+        # Signal zero also succeeds for unreaped zombies. The command in
+        # parentheses can contain spaces, closing parentheses and arbitrary bytes.
+        try:
+            record = Path(f"/proc/{pid}/stat").read_bytes()
+        except OSError:
+            return True  # Keep the signal result if procfs is unavailable.
+        command, _, fields = record.rpartition(b") ")
+        if command.startswith(f"{pid} (".encode()) and fields.startswith(b"Z "):
+            return False
     return True
 
 
