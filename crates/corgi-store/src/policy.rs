@@ -1,4 +1,4 @@
-//! Admission and evidence rules for one-shot fake jobs. Time is metadata.
+//! Admission and evidence rules for one-shot jobs. Time is metadata.
 //! Only verified evidence advances a reservation, never age or a polling timeout.
 
 use anyhow::{Result, ensure};
@@ -20,6 +20,31 @@ fn evidence(field: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+// Disallow terminal controls. Ordinary multiline text at most doubles in JSON,
+// keeping even a pending request with five provider results within its budget.
+pub(super) fn provider_text(field: &str, value: &str) -> Result<()> {
+    ensure!(
+        !value.trim().is_empty()
+            && !value
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')),
+        "invalid {field} text"
+    );
+    Ok(())
+}
+
+fn provider_result(session: &str, report: &str) -> Result<()> {
+    ensure!(
+        (1..=MAX_LABEL_BYTES).contains(&session.len())
+            && session
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')),
+        "invalid provider session ID"
+    );
+    evidence("report", report)?;
+    provider_text("report", report)
+}
+
 /// The two queues share intake order but never head-of-line block one another.
 pub(super) fn ready(leads: i64, workers: i64, lead: Option<i64>, direct: Option<i64>) -> Option<RequestId> {
     let planning = lead.filter(|_| leads < LEAD_SLOTS as i64);
@@ -28,6 +53,10 @@ pub(super) fn ready(leads: i64, workers: i64, lead: Option<i64>, direct: Option<
 }
 
 pub(super) fn control(current: &ActiveAttempt, intent: Control) -> Result<()> {
+    ensure!(
+        current.launch.job.is_none() || intent == Control::Cancel,
+        "unsupported provider control"
+    );
     ensure!(
         current.control != Some(Control::Cancel),
         "cancellation already requested"
@@ -43,10 +72,19 @@ pub(super) fn control(current: &ActiveAttempt, intent: Control) -> Result<()> {
     Ok(())
 }
 
-/// Update a copy of the active reservation. A report is present only for a
-/// definitive success or failure. The caller discards unchanged copies.
-pub(super) fn observe(job: &mut ActiveAttempt, observation: Observation) -> Result<Option<String>> {
+#[derive(Default)]
+pub(super) struct Outcome {
+    pub report: Option<String>,
+    pub session: Option<String>,
+    pub tasks: Vec<String>,
+}
+
+/// Update a copy of the active reservation. Validate the entire outcome before
+/// the caller persists any report, session or child task.
+pub(super) fn observe(job: &mut ActiveAttempt, observation: Observation) -> Result<Outcome> {
     let cancelling = job.control == Some(Control::Cancel);
+    let real = job.launch.job.is_some();
+    let mut outcome = Outcome::default();
     match observation {
         Observation::Launched { terminal } => {
             label("terminal", &terminal)?;
@@ -71,6 +109,7 @@ pub(super) fn observe(job: &mut ActiveAttempt, observation: Observation) -> Resu
             }
         }
         Observation::Blocked { reason, action } => {
+            ensure!(!real, "provider approvals are unsupported");
             evidence("reason", &reason)?;
             evidence("action", &action)?;
             // Only the approval fake has a question. A late poll must not
@@ -89,10 +128,14 @@ pub(super) fn observe(job: &mut ActiveAttempt, observation: Observation) -> Resu
         Observation::Cancelled if cancelling => job.state = TaskState::Cancelled,
         Observation::Failed { report } if !cancelling => {
             evidence("report", &report)?;
+            if real {
+                provider_text("report", &report)?;
+            }
             job.state = TaskState::Failed;
-            return Ok(Some(report));
+            outcome.report = Some(report);
         }
         Observation::Succeeded { report } if !cancelling => {
+            ensure!(!real, "provider success requires a session and role-specific outcome");
             evidence("report", &report)?;
             let allowed = match job.launch.fake {
                 Fake::Complete => true,
@@ -101,13 +144,40 @@ pub(super) fn observe(job: &mut ActiveAttempt, observation: Observation) -> Resu
             };
             if allowed {
                 job.state = TaskState::Succeeded;
-                return Ok(Some(report));
+                outcome.report = Some(report);
             }
         }
+        Observation::Planned { session, report, tasks } if !cancelling => {
+            ensure!(real && job.launch.route == Route::Lead, "only a provider lead can plan");
+            provider_result(&session, &report)?;
+            ensure!(tasks.len() <= MAX_PLANNED_TASKS, "too many planned tasks");
+            for text in &tasks {
+                evidence("planned task", text)?;
+                provider_text("planned task", text)?;
+            }
+            job.state = TaskState::Succeeded;
+            outcome.report = Some(report);
+            outcome.session = Some(session);
+            outcome.tasks = tasks;
+        }
+        Observation::Completed { session, report } if !cancelling => {
+            ensure!(
+                real && job.launch.route == Route::Direct,
+                "only a provider worker can complete"
+            );
+            provider_result(&session, &report)?;
+            job.state = TaskState::Succeeded;
+            outcome.report = Some(report);
+            outcome.session = Some(session);
+        }
         // Only confirmed termination satisfies a pending cancellation.
-        Observation::Cancelled | Observation::Failed { .. } | Observation::Succeeded { .. } => {}
+        Observation::Cancelled
+        | Observation::Failed { .. }
+        | Observation::Succeeded { .. }
+        | Observation::Planned { .. }
+        | Observation::Completed { .. } => {}
     }
-    Ok(None)
+    Ok(outcome)
 }
 
 fn conflict() -> TaskState {

@@ -7,7 +7,11 @@ use anyhow::{Result, ensure};
 use corgi_tasks::*;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{event, policy::label, read};
+use crate::{
+    event,
+    policy::{label, provider_text},
+    read,
+};
 
 pub(super) fn create(db: &Connection, name: String, root: String, workspaces: Vec<String>, now: i64) -> Result<Reply> {
     label("project name", &name)?;
@@ -84,6 +88,15 @@ pub(super) struct Submission {
     pub text: String,
     pub route: Route,
     pub fake: Fake,
+    pub dispatch: Option<Dispatch>,
+}
+
+fn name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Codex => "codex",
+        Provider::Claude => "claude",
+        Provider::Pi => "pi",
+    }
 }
 
 impl Submission {
@@ -94,6 +107,11 @@ impl Submission {
             !self.text.is_empty() && self.text.len() <= MAX_TEXT_BYTES,
             "request must be 1 to {MAX_TEXT_BYTES} bytes"
         );
+        if self.dispatch.is_some() {
+            provider_text("request", &self.text)?;
+        }
+        let lead = self.dispatch.and_then(|d| d.lead).map(name);
+        let worker = self.dispatch.map(|d| name(d.worker));
         let route = match self.route {
             Route::Lead => "lead",
             Route::Direct => "direct",
@@ -104,11 +122,20 @@ impl Submission {
             Fake::Approval => "approval",
         };
         check_project(db, self.project)?;
-        let fields = params![self.project.0, self.caller, self.key, self.text, route, fake];
+        let fields = params![
+            self.project.0,
+            self.caller,
+            self.key,
+            self.text,
+            route,
+            fake,
+            lead,
+            worker
+        ];
         let existing = db
             .query_row(
-                "SELECT id, body = ?4 AND route = ?5 AND fake = ?6 FROM requests
-             WHERE project_id = ?1 AND caller = ?2 AND submission_key = ?3",
+                "SELECT id, body = ?4 AND route = ?5 AND fake = ?6 AND lead_provider IS ?7 AND worker_provider IS ?8
+                 FROM requests WHERE project_id = ?1 AND caller = ?2 AND submission_key = ?3",
                 fields,
                 |r| Ok((RequestId(r.get(0)?), r.get::<_, bool>(1)?)),
             )
@@ -136,24 +163,38 @@ impl Submission {
             "project queue full ({MAX_PENDING} pending requests)"
         );
         let request = RequestId(db.query_row(
-            "INSERT INTO requests (project_id, caller, submission_key, body, route, fake, state, saved_ms)
-             VALUES (?, ?, ?, ?, ?, ?, 'queued', ?) RETURNING id",
-            params![self.project.0, self.caller, self.key, self.text, route, fake, now],
+            "INSERT INTO requests (project_id, caller, submission_key, body, route, fake, lead_provider,
+                                   worker_provider, state, saved_ms, worker_turn)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, (SELECT coalesce(max(id), 0) FROM attempts)) RETURNING id",
+            params![
+                self.project.0,
+                self.caller,
+                self.key,
+                self.text,
+                route,
+                fake,
+                lead,
+                worker,
+                now
+            ],
             |r| r.get(0),
         )?);
         let task = match self.route {
             Route::Lead => None,
-            Route::Direct => Some(add_task(db, request)?),
+            Route::Direct => Some(add_task(db, request, None)?),
         };
         event(db, request, EventKind::Saved, now)?;
         Ok(Reply::Saved { request, task })
     }
 }
 
-pub(super) fn add_task(db: &Connection, request: RequestId) -> Result<TaskId> {
+pub(super) fn add_task(db: &Connection, request: RequestId, child: Option<(TaskId, &str)>) -> Result<TaskId> {
     Ok(TaskId(db.query_row(
-        "INSERT INTO tasks (request_id) VALUES (?) RETURNING id",
-        [request.0],
+        "INSERT INTO tasks (request_id, provider, parent_id, body)
+         SELECT id, coalesce(CASE WHEN ?2 IS NULL AND route = 'lead' THEN lead_provider ELSE worker_provider END,
+                             'fake'), ?2, ?3
+         FROM requests WHERE id = ?1 RETURNING id",
+        params![request.0, child.map(|(id, _)| id.0), child.map(|(_, text)| text)],
         |r| r.get(0),
     )?))
 }

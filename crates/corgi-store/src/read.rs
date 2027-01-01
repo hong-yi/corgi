@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use corgi_tasks::*;
 use rusqlite::{Connection, Row, params};
 
-use crate::{fake, intake::check_project, route};
+use crate::{fake, intake::check_project, provider, route};
 
 pub(super) fn projects(db: &Connection) -> Result<Reply> {
     let mut query = db.prepare(
@@ -68,7 +68,7 @@ pub(super) fn state(row: &Row<'_>) -> Result<TaskState> {
     })
 }
 
-fn request(row: &Row<'_>) -> Result<RequestView> {
+fn request(row: &Row<'_>, task_query: &mut rusqlite::Statement<'_>) -> Result<RequestView> {
     let request_state = match row.get::<_, String>("request_state")?.as_str() {
         "queued" => RequestState::Queued,
         "planning" => RequestState::Planning,
@@ -78,26 +78,33 @@ fn request(row: &Row<'_>) -> Result<RequestView> {
         "cancelled" => RequestState::Cancelled,
         _ => bail!("invalid request state"),
     };
+    let id = RequestId(row.get("id")?);
+    let cancelling = row.get::<_, bool>("cancelling")? || request_state == RequestState::Cancelled;
+    let behavior = fake(&row.get::<_, String>("fake")?)?;
     let mut tasks = Vec::new();
-    if let Some(task) = row.get("task_id")? {
-        let attempt = row.get::<_, Option<i64>>("attempt_id")?.map(AttemptId);
+    let mut rows = task_query.query([id.0])?;
+    while let Some(task) = rows.next()? {
+        let attempt = task.get::<_, Option<i64>>("attempt_id")?.map(AttemptId);
         let state = match attempt {
-            Some(_) => state(row)?,
-            None if request_state == RequestState::Cancelled => TaskState::Cancelled,
+            Some(_) => state(task)?,
+            None if cancelling => TaskState::Cancelled,
             None => TaskState::Queued,
         };
         tasks.push(TaskView {
-            id: TaskId(task),
-            fake: fake(&row.get::<_, String>("fake")?)?,
+            id: TaskId(task.get("task_id")?),
+            fake: behavior,
+            provider: provider(&task.get::<_, String>("provider")?)?,
+            parent: task.get::<_, Option<i64>>("parent_id")?.map(TaskId),
+            session: task.get("session")?,
             state,
             attempt,
-            terminal: row.get("terminal")?,
-            report: row.get("report")?,
-            unread: row.get("unread")?,
+            terminal: task.get("terminal")?,
+            report: task.get("report")?,
+            unread: task.get("unread")?,
         });
     }
     Ok(RequestView {
-        id: RequestId(row.get("id")?),
+        id,
         text: row.get("body")?,
         route: route(&row.get::<_, String>("route")?)?,
         state: request_state,
@@ -108,38 +115,59 @@ fn request(row: &Row<'_>) -> Result<RequestView> {
 // Reserve space for the envelope, cursor and punctuation around a page.
 const PAGE_BYTES: usize = MAX_FRAME_BYTES - 256;
 
-pub(super) fn snapshot(db: &Connection, id: ProjectId) -> Result<Reply> {
+pub(super) enum Page {
+    Inbox,
+    History(Option<RequestId>),
+}
+
+// Select whole requests before loading their tasks. Each indexed range is bounded
+// by the page size plus at most MAX_PENDING skipped in-flight requests.
+const INBOX: &str = "WITH live AS (
+    SELECT id FROM requests WHERE project_id = ?1 AND state IN ('queued','planning','dispatched')
+), unread AS (
+    SELECT id FROM requests WHERE project_id = ?1 AND unread > 0 AND state IN ('succeeded','failed','cancelled')
+    ORDER BY id DESC LIMIT ?2
+), recent AS (
+    SELECT id FROM requests WHERE project_id = ?1 AND state IN ('succeeded','failed','cancelled')
+    ORDER BY id DESC LIMIT ?2
+), selected AS (
+    SELECT id FROM live UNION SELECT id FROM unread UNION SELECT id FROM recent
+)
+SELECT r.id, r.body, r.route, r.fake, r.state AS request_state, r.cancelling,
+       r.state IN ('queued','planning','dispatched') AS pending
+FROM selected s JOIN requests r ON r.id = s.id
+ORDER BY pending DESC, r.unread > 0 DESC, r.id DESC";
+
+const HISTORY: &str = "SELECT id, body, route, fake, state AS request_state, cancelling, 0 AS pending
+    FROM requests WHERE project_id = ?1 AND id <= ?3 ORDER BY id DESC LIMIT ?2";
+
+pub(super) fn snapshot(db: &Connection, id: ProjectId, page: Page) -> Result<Reply> {
     let project = project(db, id)?;
     let cursor = Cursor(db.query_row(
         "SELECT coalesce(max(sequence), 0) FROM events WHERE project_id = ?",
         [id.0],
         |r| r.get(0),
     )?);
-    // Keep every pending request. Fill a second window with unread results first,
-    // then recent history. A long-lived job cannot age out of the inbox.
-    let mut query = db.prepare(
-        "WITH pending AS (
-             SELECT id FROM requests WHERE project_id = ?1 AND state IN ('queued','planning','dispatched')
-         ), unread AS (
-             SELECT t.request_id AS id FROM attempts a
-             JOIN tasks t ON t.id = a.task_id JOIN requests r ON r.id = t.request_id
-             WHERE a.report IS NOT NULL AND a.read_ms IS NULL AND r.project_id = ?1
-             ORDER BY a.id DESC LIMIT ?2
-         ), recent AS (
-             SELECT id FROM requests WHERE project_id = ?1 AND state IN ('succeeded','failed','cancelled')
-             ORDER BY id DESC LIMIT ?2
-         ), selected AS (
-             SELECT id FROM pending UNION SELECT id FROM unread UNION SELECT id FROM recent
-         )
-         SELECT r.id, r.body, r.route, r.fake, r.state AS request_state, t.id AS task_id,
+    let mut task_query = db.prepare(
+        "SELECT t.id AS task_id, t.provider, t.parent_id, a.session,
                 a.id AS attempt_id, a.state, a.terminal, a.reason, a.action, a.report,
-                a.report IS NOT NULL AND a.read_ms IS NULL AS unread,
-                r.state IN ('queued','planning','dispatched') AS pending
-         FROM selected s JOIN requests r ON r.id = s.id LEFT JOIN tasks t ON t.request_id = r.id
-         LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE task_id = t.id)
-         ORDER BY pending DESC, unread DESC, r.id DESC",
+                a.report IS NOT NULL AND a.read_ms IS NULL AS unread
+         FROM tasks t LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE task_id = t.id)
+         WHERE t.request_id = ? ORDER BY t.id",
     )?;
-    let mut rows = query.query(params![id.0, MAX_PENDING as i64])?;
+    let mut query;
+    let mut rows = match page {
+        Page::Inbox => {
+            query = db.prepare(INBOX)?;
+            query.query(params![id.0, MAX_PENDING as i64])?
+        }
+        Page::History(before) => {
+            ensure!(before.is_none_or(|id| id.0 > 0), "invalid history cursor");
+            let through = before.map_or(i64::MAX, |id| id.0 - 1);
+            query = db.prepare(HISTORY)?;
+            query.query(params![id.0, MAX_PENDING as i64, through])?
+        }
+    };
     let mut bytes = serde_json::to_vec(&project)?.len();
     let mut requests = Vec::new();
     let mut completed = 0;
@@ -148,7 +176,7 @@ pub(super) fn snapshot(db: &Connection, id: ProjectId) -> Result<Reply> {
         if !pending && completed == MAX_PENDING {
             break;
         }
-        let view = request(row)?;
+        let view = request(row, &mut task_query)?;
         bytes += serde_json::to_vec(&view)?.len() + 1;
         if bytes > PAGE_BYTES {
             ensure!(!pending, "pending requests exceed snapshot limit");
@@ -157,7 +185,9 @@ pub(super) fn snapshot(db: &Connection, id: ProjectId) -> Result<Reply> {
         requests.push(view);
         completed += usize::from(!pending);
     }
-    requests.sort_unstable_by_key(|r| r.id);
+    if matches!(page, Page::Inbox) {
+        requests.sort_unstable_by_key(|r| r.id);
+    }
     Ok(Reply::Snapshot(Snapshot {
         project,
         cursor,

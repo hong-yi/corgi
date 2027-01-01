@@ -1,6 +1,6 @@
 [package]
 name = "corgi-tasks"
-description = "Local project intake and fake runner protocol"
+description = "Local project intake and managed runner protocol"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

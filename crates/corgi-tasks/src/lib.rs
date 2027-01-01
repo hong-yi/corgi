@@ -1,5 +1,5 @@
 //! Local project intake. Clients send one JSON [`Command`] and receive one [`Reply`].
-//! The supervisor owns core identity, terminals and fake runners. Only the store
+//! The supervisor owns core identity, terminals and runners. Only the store
 //! chooses work and changes durable state. Clients cannot submit runner observations.
 //! Limits below are protocol requirements for those implementations. Serde only
 //! checks the shape of the data.
@@ -7,20 +7,22 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// The transport bounds each encoded command and reply before decoding it.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 /// The store checks UTF-8 byte lengths before writing. Text includes line breaks.
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
-/// Also bounds each reason, pending action and wire error message.
+/// Also bounds each planned task, reason, pending action and wire error message.
 pub const MAX_REPORT_BYTES: usize = 4096;
-/// This covers each caller, key, project name and workspace ID.
+/// This covers each caller, key, project name, workspace ID and provider session ID.
 pub const MAX_LABEL_BYTES: usize = 256;
 pub const MAX_EVENTS: usize = 256;
 /// Count queued and active requests per project.
 pub const MAX_PENDING: usize = 64;
 pub const LEAD_SLOTS: usize = 1;
 pub const WORKER_SLOTS: usize = 4;
+/// A single planning turn can create this many leaf tasks, independent of capacity.
+pub const MAX_PLANNED_TASKS: usize = 4;
 
 /// The store assigns stable positive IDs unique within the core, independent of names and paths.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
@@ -46,6 +48,22 @@ pub struct Cursor(pub i64);
 pub enum Route {
     Lead,
     Direct,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    Codex,
+    Claude,
+    Pi,
+}
+
+/// Only the submitter selects providers. Without a lead, the worker gets the request directly.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dispatch {
+    pub lead: Option<Provider>,
+    pub worker: Provider,
 }
 
 /// Each fake job finishes with a report after its gate opens. To fill a project,
@@ -95,8 +113,22 @@ pub enum Command {
         #[serde(default)]
         fake: Fake,
     },
+    /// Explicit provider execution. Idempotency includes both provider choices.
+    Dispatch {
+        project: ProjectId,
+        caller: String,
+        key: String,
+        text: String,
+        dispatch: Dispatch,
+    },
     Snapshot {
         project: ProjectId,
+    },
+    /// Newest first, strictly before the supplied request, at most MAX_PENDING.
+    /// Continue with the last returned ID until the page is empty.
+    History {
+        project: ProjectId,
+        before: Option<RequestId>,
     },
     /// Return at most MAX_EVENTS in increasing order strictly after this cursor.
     Events {
@@ -186,7 +218,7 @@ pub enum RequestState {
     Queued,
     /// A lead attempt is outstanding.
     Planning,
-    /// A direct attempt is outstanding.
+    /// One or more workers are outstanding, including queued siblings.
     Dispatched,
     Succeeded,
     Failed,
@@ -199,6 +231,12 @@ pub enum RequestState {
 pub struct TaskView {
     pub id: TaskId,
     pub fake: Fake,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     pub state: TaskState,
     pub attempt: Option<AttemptId>,
     pub terminal: Option<String>,
@@ -244,6 +282,22 @@ pub enum EventKind {
     },
 }
 
+/// Private runner input of at most [`MAX_TEXT_BYTES`]. Never copy text to terminal labels, argv or logs.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Job {
+    pub provider: Provider,
+    pub text: String,
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Job")
+            .field("provider", &self.provider)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A committed reservation. Only a fresh return from [`Store::reserve_next`] permits
 /// one launch. The supervisor uses the root as cwd and labels the terminal with
 /// these IDs. The fake runner needs no request text or shell command.
@@ -256,6 +310,9 @@ pub struct Launch {
     pub attempt: AttemptId,
     pub route: Route,
     pub fake: Fake,
+    /// None runs a fake. For provider jobs, Lead plans and Direct executes one leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<Job>,
 }
 
 /// The store records the corresponding command as durable intent. The supervisor
@@ -280,8 +337,10 @@ pub struct ActiveAttempt {
 /// Evidence from launch, runner receipts or reconciliation. A terminal address
 /// alone leaves the attempt starting. Only a verified handshake or reattachment
 /// proves it is running. Missing or conflicting evidence means unknown.
+/// Session IDs are opaque, nonempty ASCII alphanumerics plus '.', '_' and '-'.
+/// Provider text permits tabs and line breaks, excluding other controls.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Observation {
     Launched {
         terminal: String,
@@ -293,7 +352,20 @@ pub enum Observation {
         reason: String,
         action: String,
     },
+    /// Fake success only.
     Succeeded {
+        report: String,
+    },
+    /// Provider lead only. At most [`MAX_PLANNED_TASKS`] leaf descriptions.
+    /// An empty list returns a clarification in the report.
+    Planned {
+        session: String,
+        report: String,
+        tasks: Vec<String>,
+    },
+    /// Provider worker only. Workers cannot delegate.
+    Completed {
+        session: String,
         report: String,
     },
     /// A proven launch rejection or final failure.
@@ -360,6 +432,45 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_is_explicit_and_plans_only_supply_text() {
+        let mut wire = json!({
+            "command":"dispatch", "project":7, "caller":"ui", "key":"one", "text":"plan",
+            "dispatch":{"lead":"claude", "worker":"pi"}
+        });
+        assert_eq!(to_value(from_value::<Command>(wire.clone()).unwrap()).unwrap(), wire);
+        wire["dispatch"]["model"] = json!("invalid");
+        assert!(from_value::<Command>(wire).is_err());
+        round_trip(Command::History {
+            project: ProjectId(7),
+            before: Some(RequestId(42)),
+        });
+        let mut receipt = json!({"planned":{"session":"s-1", "report":"planned", "tasks":["check"]}});
+        round_trip(from_value::<Observation>(receipt.clone()).unwrap());
+        receipt["planned"]["parent"] = json!(12);
+        assert!(from_value::<Observation>(receipt).is_err());
+        round_trip(Observation::Completed {
+            session: "s-2".into(),
+            report: "done".into(),
+        });
+    }
+
+    #[test]
+    fn v1_fake_launch_and_view_are_unchanged() {
+        let wire = json!({"project":7,"root":"/shop","request":2,"task":5,"attempt":9,"route":"lead","fake":"hold"});
+        let mut launch = from_value::<Launch>(wire.clone()).unwrap();
+        assert_eq!(to_value(&launch).unwrap(), wire);
+        launch.job = Some(Job {
+            provider: Provider::Codex,
+            text: "private".into(),
+        });
+        assert!(!format!("{launch:?}").contains("private"));
+        round_trip(launch);
+        let view =
+            json!({"id":5,"fake":"hold","state":"running","attempt":9,"terminal":"t3","report":null,"unread":false});
+        assert_eq!(to_value(from_value::<TaskView>(view.clone()).unwrap()).unwrap(), view);
+    }
+
+    #[test]
     fn receipts_and_errors_have_distinct_wire_shapes() {
         assert_eq!(
             to_value(Reply::Saved {
@@ -401,6 +512,9 @@ mod tests {
                 tasks: vec![TaskView {
                     id: TaskId(5),
                     fake: Fake::Complete,
+                    provider: None,
+                    parent: None,
+                    session: None,
                     state: TaskState::Succeeded,
                     attempt: Some(attempt),
                     terminal: Some("t3".into()),
@@ -448,6 +562,7 @@ mod tests {
                 attempt,
                 route: Route::Direct,
                 fake: Fake::Approval,
+                job: None,
             },
             state,
             terminal: Some("t3".into()),

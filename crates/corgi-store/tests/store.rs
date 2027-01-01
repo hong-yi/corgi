@@ -124,14 +124,14 @@ fn migrations_accept_only_the_owned_file_and_supported_version() {
     assert_eq!(
         raw.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        1
+        2
     );
-    raw.execute_batch("PRAGMA user_version = 2").unwrap();
+    raw.execute_batch("PRAGMA user_version = 3").unwrap();
     assert!(SqliteStore::open(&path).is_err());
     assert_eq!(
         raw.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        2
+        3
     );
     let foreign = dir.path().join("other.db");
     Connection::open(&foreign)
@@ -733,4 +733,177 @@ fn racing_writers_cannot_duplicate_an_intake_or_a_launch() {
     assert_eq!(snapshot(&mut db, p).requests.len(), 1);
     assert_eq!(replay(&mut other, p, Cursor(0)).0.len(), 2);
     assert_eq!(db.active_attempts().unwrap().len(), 1);
+}
+
+#[path = "store/dispatch.rs"]
+mod dispatch;
+
+fn v1(dir: &TempDir) -> Connection {
+    let raw = Connection::open(dir.path().join("tasks.db")).unwrap();
+    raw.execute_batch(include_str!("../src/schema.sql")).unwrap();
+    raw.execute_batch(
+        "PRAGMA application_id = 0x434f5247;
+         PRAGMA user_version = 1;
+         INSERT INTO projects VALUES (7, 'Shop', '/shop', 1);
+         INSERT INTO workspaces VALUES ('w', 7);
+         INSERT INTO requests VALUES
+             (2, 7, 'c', 'done', 'original', 'direct', 'complete', 'succeeded', 1),
+             (4, 7, 'c', 'running', 'hold', 'lead', 'hold', 'planning', 2),
+             (6, 7, 'c', 'queued', 'later', 'direct', 'complete', 'queued', 3);
+         INSERT INTO tasks VALUES (3, 2, 'fake'), (5, 4, 'fake'), (7, 6, 'fake');
+         INSERT INTO attempts (id, task_id, state, terminal, control, report, reserved_ms, finished_ms) VALUES
+             (8, 3, 'succeeded', 't1', NULL, 'old report', 1, 2),
+             (9, 5, 'cancelling', 't2', 'cancel', NULL, 2, NULL);
+         INSERT INTO task_edges VALUES (5, 3);
+         INSERT INTO worktree_leases VALUES (9, '/repo', '/work', 'sha', 'branch', 1, NULL);
+         INSERT INTO events VALUES (13, 7, 2, json_quote('saved'), 1);
+         INSERT INTO consumer_cursors VALUES (7, 'ui', 13);",
+    )
+    .unwrap();
+    raw
+}
+
+#[test]
+fn v1_rebuild_preserves_references_and_inflight_fake_intent() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(v1(&dir));
+    let path = dir.path().join("tasks.db");
+    let mut db = SqliteStore::open(&path).unwrap();
+    let p = ProjectId(7);
+    let before = snapshot(&mut db, p);
+    assert_eq!(before.project.workspaces, ["w"]);
+    assert_eq!(before.cursor, Cursor(13));
+    assert_eq!(before.requests.len(), 3);
+    let task = &before.requests[0].tasks[0];
+    assert_eq!(task.report.as_deref(), Some("old report"));
+    assert!(task.unread && task.provider.is_none());
+    assert_eq!(replay(&mut db, p, Cursor(0)).0[0].kind, EventKind::Saved);
+    let retry = Command::Submit {
+        project: p,
+        caller: "c".into(),
+        key: "done".into(),
+        text: "original".into(),
+        route: Route::Direct,
+        fake: Fake::Complete,
+    };
+    assert_eq!(
+        send(&mut db, retry),
+        Reply::Saved {
+            request: RequestId(2),
+            task: Some(TaskId(3))
+        }
+    );
+    send(&mut db, Command::Cancel { request: RequestId(4) });
+    assert_eq!(snapshot(&mut db, p), before);
+    let active = db.active_attempts().unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].control, Some(Control::Cancel));
+    assert_eq!(active[0].launch.attempt, AttemptId(9));
+    assert!(active[0].launch.job.is_none());
+    db.observe(AttemptId(9), Observation::Cancelled, 4).unwrap();
+    send(&mut db, Command::MarkRead { attempt: AttemptId(8) });
+    let launch = db.reserve_next(5).unwrap().unwrap();
+    assert_eq!(
+        (launch.task, launch.attempt, launch.job),
+        (TaskId(7), AttemptId(10), None)
+    );
+    let mut db = restart(&dir, db);
+    let after = snapshot(&mut db, p);
+    assert!(!after.requests[0].tasks[0].unread);
+    assert_eq!(after.requests[1].state, RequestState::Cancelled);
+    let raw = Connection::open(path).unwrap();
+    for table in ["task_edges", "worktree_leases", "consumer_cursors"] {
+        assert_eq!(
+            raw.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    assert!(!raw.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+}
+
+#[test]
+fn invalid_v1_references_roll_back_the_entire_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = v1(&dir);
+    raw.execute_batch("PRAGMA foreign_keys = OFF; INSERT INTO task_edges VALUES (7, 99)")
+        .unwrap();
+    assert!(SqliteStore::open(&dir.path().join("tasks.db")).is_err());
+    assert_eq!(
+        raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        raw.query_row("SELECT count(*) FROM tasks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
+    assert!(
+        !raw.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'worker_provider'")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+}
+
+#[test]
+fn fake_history_keeps_the_footprint_db_contract() {
+    let (dir, mut db) = database();
+    let p = project(&mut db);
+    let command = |n: usize| Command::Submit {
+        project: p,
+        caller: "footprint".into(),
+        key: n.to_string(),
+        text: format!("small job {n:06}"),
+        route: Route::Direct,
+        fake: Fake::Complete,
+    };
+    let mut receipts = Vec::new();
+    for n in 1..=72 {
+        let reply = send(&mut db, command(n));
+        let launch = reserve(&mut db);
+        assert!(launch.job.is_none());
+        assert_eq!(
+            reply,
+            Reply::Saved {
+                request: launch.request,
+                task: Some(launch.task)
+            }
+        );
+        receipts.push(reply);
+        for observation in [Observation::Launched { terminal: "t3".into() }, running(), done()] {
+            db.observe(launch.attempt, observation, 10).unwrap();
+        }
+        if n == 1 {
+            send(
+                &mut db,
+                Command::MarkRead {
+                    attempt: launch.attempt,
+                },
+            );
+        }
+    }
+    let mut db = restart(&dir, db);
+    assert_eq!(send(&mut db, command(1)), receipts[0]);
+    let view = snapshot(&mut db, p);
+    assert_eq!(view.requests.len(), 64);
+    assert_eq!(view.requests[0].id, RequestId(9));
+    assert!(view.requests.iter().all(|r| r.tasks.len() == 1 && r.tasks[0].unread));
+    let raw = Connection::open(dir.path().join("tasks.db")).unwrap();
+    let counts = "SELECT (SELECT count(*) FROM sqlite_schema WHERE type='table'),
+                         (SELECT count(*) FROM requests),
+                         (SELECT count(*) FROM tasks),
+                         (SELECT count(*) FROM attempts),
+                         (SELECT count(*) FROM events),
+                         (SELECT count(*) FROM requests r JOIN tasks t ON t.request_id=r.id
+                          JOIN attempts a ON a.task_id=t.id
+                          WHERE r.route='direct' AND r.fake='complete' AND t.provider='fake'
+                            AND a.state='succeeded' AND a.report IS NOT NULL AND a.read_ms IS NULL)";
+    let actual: [i64; 6] = raw
+        .query_row(counts, [], |r| {
+            Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?])
+        })
+        .unwrap();
+    assert_eq!(actual, [10, 72, 72, 72, 5 * 72 + 1, 71]);
 }

@@ -1,4 +1,4 @@
-//! Durable intake and scheduling for local fake jobs. The supervisor owns the
+//! Durable intake and scheduling for managed jobs. The supervisor owns the
 //! directory, core lock and runner verification. No operation here launches work.
 //!
 //! A snapshot includes all pending requests plus at most another MAX_PENDING
@@ -33,7 +33,9 @@ impl SqliteStore {
         );
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
         let mut db = Connection::open_with_flags(path, flags)?;
-        db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;")?;
+        // Rebuilding tasks must not cascade to referencing tables. Check all
+        // references before committing the migration, then enforce them on use.
+        db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA synchronous = FULL;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let application: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
@@ -44,12 +46,20 @@ impl SqliteStore {
                 ensure!(empty, "expected an empty database");
                 tx.execute_batch(include_str!("schema.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION)?;
-                tx.pragma_update(None, "user_version", 1)?;
             }
-            (APPLICATION, 1) => {}
+            (APPLICATION, 1 | 2) => {}
             _ => bail!("unrecognized intake database or unsupported version {version}"),
         }
+        if version < 2 {
+            tx.execute_batch(include_str!("v2.sql"))?;
+            ensure!(
+                !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
+                "invalid references in intake database"
+            );
+            tx.pragma_update(None, "user_version", 2)?;
+        }
         tx.commit()?;
+        db.execute_batch("PRAGMA foreign_keys = ON;")?;
         Ok(Self { db })
     }
 }
@@ -60,6 +70,7 @@ impl Store for SqliteStore {
             Command::Projects
             | Command::Open { workspace: None, .. }
             | Command::Snapshot { .. }
+            | Command::History { .. }
             | Command::Events { .. } => TransactionBehavior::Deferred,
             _ => TransactionBehavior::Immediate,
         };
@@ -83,10 +94,32 @@ impl Store for SqliteStore {
                     text,
                     route,
                     fake,
+                    dispatch: None,
                 };
                 submission.save(&tx, now_ms)?
             }
-            Command::Snapshot { project } => read::snapshot(&tx, project)?,
+            Command::Dispatch {
+                project,
+                caller,
+                key,
+                text,
+                dispatch,
+            } => intake::Submission {
+                project,
+                caller,
+                key,
+                text,
+                route: if dispatch.lead.is_some() {
+                    Route::Lead
+                } else {
+                    Route::Direct
+                },
+                fake: Fake::Complete,
+                dispatch: Some(dispatch),
+            }
+            .save(&tx, now_ms)?,
+            Command::Snapshot { project } => read::snapshot(&tx, project, read::Page::Inbox)?,
+            Command::History { project, before } => read::snapshot(&tx, project, read::Page::History(before))?,
             Command::Events { project, after } => read::events(&tx, project, after)?,
             Command::MarkRead { attempt } => attempts::mark_read(&tx, attempt, now_ms)?,
             Command::Approve { attempt } => attempts::control(&tx, attempt, Control::Approve, now_ms)?,
@@ -144,5 +177,15 @@ fn fake(value: &str) -> Result<Fake> {
         "hold" => Ok(Fake::Hold),
         "approval" => Ok(Fake::Approval),
         _ => bail!("invalid fake behavior"),
+    }
+}
+
+fn provider(value: &str) -> Result<Option<Provider>> {
+    match value {
+        "fake" => Ok(None),
+        "codex" => Ok(Some(Provider::Codex)),
+        "claude" => Ok(Some(Provider::Claude)),
+        "pi" => Ok(Some(Provider::Pi)),
+        _ => bail!("invalid task provider"),
     }
 }

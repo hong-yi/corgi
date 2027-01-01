@@ -1,22 +1,35 @@
 //! Every transition runs inside the caller's immediate transaction. Outstanding
-//! requests account for capacity until a final attempt outcome commits.
+//! attempts account for capacity until a final attempt outcome commits.
 
 use anyhow::{Context, Result, bail, ensure};
 use corgi_tasks::*;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{event, fake, intake::add_task, policy, read, route};
+use crate::{event, fake, intake::add_task, policy, provider, read, route};
 
 fn next_request(db: &Connection) -> Result<Option<RequestId>> {
-    // Start strictly after the last admitted project, wrapping once. Only the
-    // oldest queued request of each route can be eligible in this phase.
+    // Only pending requests enter the rotation. Count slots by live attempt,
+    // including those awaiting cancellation. A completed planner never counts
+    // against its children. The monotonically increasing attempt ID puts a
+    // request behind existing waiters, ahead of future arrivals, across restarts.
     let mut query = db.prepare(
-        "SELECT count(*) FILTER (WHERE state = 'planning'),
-                count(*) FILTER (WHERE state = 'dispatched'),
-                min(id) FILTER (WHERE state = 'queued' AND route = 'lead'),
-                min(id) FILTER (WHERE state = 'queued' AND route = 'direct')
-         FROM requests WHERE state IN ('queued', 'planning', 'dispatched')
-         GROUP BY project_id
+        "WITH jobs AS (
+             SELECT r.project_id, r.id, r.worker_turn, a.id AS attempt,
+                    r.state = 'planning' AS planning,
+                    r.state = 'queued' AND r.route = 'lead' AS needs_lead,
+                    t.id IS NOT NULL AND a.id IS NULL AND NOT r.cancelling AS ready
+             FROM requests r INDEXED BY pending
+             LEFT JOIN tasks t ON t.request_id = r.id
+             LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE task_id = t.id)
+             WHERE r.state IN ('queued','planning','dispatched') AND a.finished_ms IS NULL
+         ), turns AS (
+             SELECT *, min(worker_turn) FILTER (WHERE ready) OVER (PARTITION BY project_id) AS next_turn FROM jobs
+         )
+         SELECT count(attempt) FILTER (WHERE planning),
+                count(attempt) FILTER (WHERE NOT planning),
+                min(id) FILTER (WHERE needs_lead),
+                min(id) FILTER (WHERE ready AND worker_turn = next_turn)
+         FROM turns GROUP BY project_id
          ORDER BY project_id <= (SELECT last_project FROM scheduler), project_id",
     )?;
     let mut rows = query.query([])?;
@@ -32,34 +45,32 @@ pub(super) fn reserve(db: &Connection, now: i64) -> Result<Option<Launch>> {
     let Some(request) = next_request(db)? else {
         return Ok(None);
     };
-    let (project, root, route_name, behavior) = db.query_row(
-        "SELECT p.id, p.root, r.route, r.fake FROM requests r JOIN projects p ON p.id = r.project_id
-         WHERE r.id = ?",
+    let (project, planning) = db.query_row(
+        "SELECT project_id, state = 'queued' AND route = 'lead' FROM requests WHERE id = ?",
         [request.0],
-        |r| {
-            Ok((
-                ProjectId(r.get(0)?),
-                r.get(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        },
+        |r| Ok((ProjectId(r.get(0)?), r.get::<_, bool>(1)?)),
     )?;
-    let route = route(&route_name)?;
-    let fake = fake(&behavior)?;
-    let (task, state) = match route {
-        Route::Lead => (add_task(db, request)?, "planning"),
-        Route::Direct => {
-            let task = db.query_row("SELECT id FROM tasks WHERE request_id = ?", [request.0], |r| r.get(0))?;
-            (TaskId(task), "dispatched")
-        }
+    let (task, state) = if planning {
+        (add_task(db, request, None)?, "planning")
+    } else {
+        let task = db.query_row(
+            "SELECT id FROM tasks t WHERE request_id = ?
+             AND NOT EXISTS (SELECT 1 FROM attempts WHERE task_id = t.id) ORDER BY id LIMIT 1",
+            [request.0],
+            |r| r.get(0),
+        )?;
+        (TaskId(task), "dispatched")
     };
     let attempt = AttemptId(db.query_row(
         "INSERT INTO attempts (task_id, state, reserved_ms) VALUES (?, 'starting', ?) RETURNING id",
         params![task.0, now],
         |r| r.get(0),
     )?);
-    db.execute("UPDATE requests SET state = ? WHERE id = ?", params![state, request.0])?;
+    db.execute(
+        "UPDATE requests SET state = ?1, worker_turn = CASE WHEN ?1 = 'planning' THEN worker_turn ELSE ?2 END
+         WHERE id = ?3",
+        params![state, attempt.0, request.0],
+    )?;
     db.execute("UPDATE scheduler SET last_project = ?", [project.0])?;
     event(
         db,
@@ -71,18 +82,12 @@ pub(super) fn reserve(db: &Connection, now: i64) -> Result<Option<Launch>> {
         },
         now,
     )?;
-    Ok(Some(Launch {
-        project,
-        root,
-        request,
-        task,
-        attempt,
-        route,
-        fake,
-    }))
+    Ok(Some(current(db, attempt)?.context("missing reservation")?.launch))
 }
 
-const JOBS: &str = "SELECT a.*, r.id AS request_id, r.route, r.fake, p.id AS project_id, p.root
+const JOBS: &str = "SELECT a.*, r.id AS request_id, r.fake, p.id AS project_id, p.root,
+                           CASE WHEN t.parent_id IS NULL THEN r.route ELSE 'direct' END AS route,
+                           t.provider, CASE WHEN t.provider <> 'fake' THEN coalesce(t.body, r.body) END AS body
                     FROM attempts a JOIN tasks t ON t.id = a.task_id
                     JOIN requests r ON r.id = t.request_id JOIN projects p ON p.id = r.project_id";
 
@@ -95,6 +100,13 @@ fn job(row: &Row<'_>) -> Result<ActiveAttempt> {
         attempt: AttemptId(row.get("id")?),
         route: route(&row.get::<_, String>("route")?)?,
         fake: fake(&row.get::<_, String>("fake")?)?,
+        job: match provider(&row.get::<_, String>("provider")?)? {
+            Some(provider) => Some(Job {
+                provider,
+                text: row.get("body")?,
+            }),
+            None => None,
+        },
     };
     let control = match row.get::<_, Option<String>>("control")?.as_deref() {
         Some("approve") => Some(Control::Approve),
@@ -112,7 +124,9 @@ fn job(row: &Row<'_>) -> Result<ActiveAttempt> {
 }
 
 pub(super) fn active(db: &Connection) -> Result<Vec<ActiveAttempt>> {
-    let mut query = db.prepare(&format!("{JOBS} WHERE a.finished_ms IS NULL ORDER BY a.id"))?;
+    let mut query = db.prepare(&format!(
+        "{JOBS} WHERE a.id IN (SELECT id FROM attempts INDEXED BY active_task WHERE finished_ms IS NULL) ORDER BY a.id"
+    ))?;
     let mut rows = query.query([])?;
     let mut jobs = Vec::new();
     while let Some(row) = rows.next()? {
@@ -133,14 +147,14 @@ pub(super) fn observe(db: &Connection, id: AttemptId, observation: Observation, 
         return Ok(());
     };
     let mut next = previous.clone();
-    let report = policy::observe(&mut next, observation)?;
+    let outcome = policy::observe(&mut next, observation)?;
     if next != previous {
-        persist(db, next, report, now)?;
+        persist(db, next, outcome, now)?;
     }
     Ok(())
 }
 
-fn persist(db: &Connection, job: ActiveAttempt, report: Option<String>, now: i64) -> Result<()> {
+fn persist(db: &Connection, job: ActiveAttempt, outcome: policy::Outcome, now: i64) -> Result<()> {
     let mut reason = None;
     let mut action = None;
     let (state, finished) = match &job.state {
@@ -173,7 +187,8 @@ fn persist(db: &Connection, job: ActiveAttempt, report: Option<String>, now: i64
         request, task, attempt, ..
     } = job.launch;
     db.execute(
-        "UPDATE attempts SET state = ?, terminal = ?, reason = ?, action = ?, control = ?, report = ?, finished_ms = ?
+        "UPDATE attempts SET state = ?, terminal = ?, reason = ?, action = ?, control = ?, report = ?,
+         session = ?, finished_ms = ?
          WHERE id = ?",
         params![
             state,
@@ -181,14 +196,12 @@ fn persist(db: &Connection, job: ActiveAttempt, report: Option<String>, now: i64
             reason,
             action,
             control,
-            report,
+            outcome.report,
+            outcome.session,
             finished.then_some(now),
             attempt.0
         ],
     )?;
-    if finished {
-        db.execute("UPDATE requests SET state = ? WHERE id = ?", params![state, request.0])?;
-    }
     event(
         db,
         request,
@@ -198,7 +211,46 @@ fn persist(db: &Connection, job: ActiveAttempt, report: Option<String>, now: i64
             state: job.state,
         },
         now,
-    )
+    )?;
+    if finished {
+        for text in outcome.tasks {
+            let child = add_task(db, request, Some((task, &text)))?;
+            event(
+                db,
+                request,
+                EventKind::TaskChanged {
+                    task: child,
+                    attempt: None,
+                    state: TaskState::Queued,
+                },
+                now,
+            )?;
+        }
+        settle(db, request, outcome.report.is_some())?;
+    }
+    Ok(())
+}
+
+// Reduce the current attempts of a single bounded tree. Queued work counts as
+// outstanding until cancelled. An early failure cannot close the other siblings.
+fn settle(db: &Connection, request: RequestId, report: bool) -> Result<()> {
+    db.execute(
+        "WITH outcomes AS (
+             SELECT a.id, a.state, a.finished_ms FROM tasks t
+             LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE task_id = t.id)
+             WHERE t.request_id = ?1
+         )
+         UPDATE requests SET unread = unread + ?2, state = CASE
+             WHEN cancelling THEN CASE
+                 WHEN EXISTS (SELECT 1 FROM outcomes WHERE id IS NOT NULL AND finished_ms IS NULL)
+                 THEN state ELSE 'cancelled' END
+             WHEN EXISTS (SELECT 1 FROM outcomes WHERE finished_ms IS NULL) THEN 'dispatched'
+             WHEN EXISTS (SELECT 1 FROM outcomes WHERE state = 'failed') THEN 'failed'
+             ELSE 'succeeded' END
+         WHERE id = ?1",
+        params![request.0, report],
+    )?;
+    Ok(())
 }
 
 pub(super) fn control(db: &Connection, id: AttemptId, intent: Control, now: i64) -> Result<Reply> {
@@ -209,50 +261,49 @@ pub(super) fn control(db: &Connection, id: AttemptId, intent: Control, now: i64)
         if intent == Control::Cancel {
             job.state = TaskState::Cancelling;
         }
-        persist(db, job, None, now)?;
+        persist(db, job, policy::Outcome::default(), now)?;
     }
     Ok(Reply::Ok)
 }
 
 pub(super) fn cancel(db: &Connection, request: RequestId, now: i64) -> Result<Reply> {
-    let (state, task, attempt, cancelling) = db
+    let pending: bool = db
         .query_row(
-            "SELECT r.state, t.id, a.id, a.control IS 'cancel'
-         FROM requests r LEFT JOIN tasks t ON t.request_id = r.id
-         LEFT JOIN attempts a ON a.task_id = t.id AND a.finished_ms IS NULL
-         WHERE r.id = ?",
+            "SELECT NOT cancelling AND state IN ('queued','planning','dispatched') FROM requests WHERE id = ?",
             [request.0],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, Option<i64>>(2)?,
-                    r.get::<_, bool>(3)?,
-                ))
-            },
+            |r| r.get(0),
         )
         .context("unknown request")?;
-    if cancelling || matches!(state.as_str(), "succeeded" | "failed" | "cancelled") {
+    if !pending {
         return Ok(Reply::Ok);
     }
+    db.execute("UPDATE requests SET cancelling = 1 WHERE id = ?", [request.0])?;
     event(db, request, EventKind::CancelRequested, now)?;
-    if let Some(id) = attempt {
-        return control(db, AttemptId(id), Control::Cancel, now);
+    let mut query = db.prepare(
+        "SELECT t.id, a.id FROM tasks t
+         LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE task_id = t.id)
+         WHERE t.request_id = ? AND a.finished_ms IS NULL ORDER BY a.id, t.id",
+    )?;
+    let tasks = query
+        .query_map([request.0], |r| Ok((TaskId(r.get(0)?), r.get::<_, Option<i64>>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (task, attempt) in tasks {
+        if let Some(id) = attempt {
+            control(db, AttemptId(id), Control::Cancel, now)?;
+        } else {
+            event(
+                db,
+                request,
+                EventKind::TaskChanged {
+                    task,
+                    attempt: None,
+                    state: TaskState::Cancelled,
+                },
+                now,
+            )?;
+        }
     }
-    ensure!(state == "queued", "missing active reservation");
-    db.execute("UPDATE requests SET state = 'cancelled' WHERE id = ?", [request.0])?;
-    if let Some(id) = task {
-        event(
-            db,
-            request,
-            EventKind::TaskChanged {
-                task: TaskId(id),
-                attempt: None,
-                state: TaskState::Cancelled,
-            },
-            now,
-        )?;
-    }
+    settle(db, request, false)?;
     Ok(Reply::Ok)
 }
 
@@ -268,6 +319,7 @@ pub(super) fn mark_read(db: &Connection, attempt: AttemptId, now: i64) -> Result
         .context("no report for this attempt")?;
     if unread {
         db.execute("UPDATE attempts SET read_ms = ? WHERE id = ?", params![now, attempt.0])?;
+        db.execute("UPDATE requests SET unread = unread - 1 WHERE id = ?", [request.0])?;
         event(db, request, EventKind::Read { attempt }, now)?;
     }
     Ok(Reply::Ok)
