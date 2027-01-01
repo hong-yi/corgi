@@ -17,13 +17,7 @@ fn valid_text(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 4096 && !s.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
 }
 
-pub(super) fn parse(
-    provider: Provider,
-    planner: bool,
-    bytes: &[u8],
-    work: &Path,
-    private: [Option<&str>; 2],
-) -> Result<Outcome> {
+pub(super) fn parse(provider: Provider, planner: bool, bytes: &[u8], work: &Path, prompt: &str) -> Result<Outcome> {
     let invalid =
         || anyhow::anyhow!("invalid or incomplete {provider:?} result, tools and permission requests unsupported");
     let output = std::str::from_utf8(bytes).map_err(|_| invalid())?;
@@ -32,7 +26,13 @@ pub(super) fn parse(
         Provider::Claude => claude(output),
         Provider::Pi => pi(output, work),
     }
-    .ok_or_else(invalid)?;
+    .ok_or_else(|| {
+        if auth_failure(provider, output) {
+            anyhow::anyhow!("{provider:?} login unavailable or expired, {}", provider.login_hint())
+        } else {
+            invalid()
+        }
+    })?;
     ensure!(
         (1..=256).contains(&session.len())
             && session
@@ -47,13 +47,31 @@ pub(super) fn parse(
         "invalid task list"
     );
     ensure!(planner || tasks.is_empty(), "worker delegation rejected");
-    for secret in private.into_iter().flatten() {
-        ensure!(
-            !session.contains(secret) && !report.contains(secret) && !tasks.iter().any(|s| s.contains(secret)),
-            "private data in provider response"
-        );
-    }
+    ensure!(
+        !session.contains(prompt) && !report.contains(prompt) && !tasks.iter().any(|s| s.contains(prompt)),
+        "private data in provider response"
+    );
     Ok(Outcome::Completed { session, report, tasks })
+}
+
+// JSON mode can exit successfully on a failed turn, notably Pi OAuth
+// refresh failures. Inspect only error fields, never a successful report.
+fn auth_failure(provider: Provider, output: &str) -> bool {
+    output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .any(|e| {
+            let reason = match provider {
+                Provider::Pi if e["message"]["stopReason"] == "error" => &e["message"]["errorMessage"],
+                Provider::Claude if e["is_error"] == true => &e["result"],
+                Provider::Codex if e["type"] == "error" => &e["message"],
+                Provider::Codex if e["type"] == "turn.failed" => &e["error"]["message"],
+                _ => return false,
+            };
+            reason
+                .as_str()
+                .is_some_and(|s| super::process::login_failure(&s.to_ascii_lowercase()))
+        })
 }
 
 fn event(line: &str) -> Option<Value> {
@@ -68,7 +86,27 @@ fn event(line: &str) -> Option<Value> {
 fn codex(output: &str) -> Option<(String, String)> {
     let mut events = output.lines().map(event);
     let start = events.next()??;
-    if start["type"] != "thread.started" || events.next()??["type"] != "turn.started" {
+    if start["type"] != "thread.started" {
+        return None;
+    }
+    let mut turn = events.next()??;
+    if turn["type"] == "item.completed" && turn["item"]["type"] == "error" {
+        let message = turn["item"]["message"].as_str()?;
+        // 0.180.0 reports the intentionally disabled Code Mode host as
+        // a completed error item before turn.started, even on success.
+        const DISABLED_HOST: &str = "Code Mode is unavailable because code-mode host is disabled. \
+            Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
+        if message != DISABLED_HOST
+            || !turn["status"].is_null() && turn["status"] != "completed"
+            || !turn["item"]["status"].is_null() && turn["item"]["status"] != "completed"
+            || turn["item"]["failed"] == true
+            || !turn["item"]["error"].is_null()
+        {
+            return None;
+        }
+        turn = events.next()??;
+    }
+    if turn["type"] != "turn.started" {
         return None;
     }
     let session = start["thread_id"].as_str()?.to_owned();
@@ -110,6 +148,7 @@ fn claude(output: &str) -> Option<(String, String)> {
         is_error: bool,
         error: Option<Value>,
         permission_denials: Vec<Value>,
+        num_turns: Option<u64>,
         stop_reason: Option<String>,
         session_id: String,
         result: String,
@@ -119,6 +158,7 @@ fn claude(output: &str) -> Option<(String, String)> {
         || result.subtype != "success"
         || result.is_error
         || result.error.is_some()
+        || result.num_turns.is_some_and(|turns| turns != 1)
         || !result.permission_denials.is_empty()
         || result.stop_reason.is_some_and(|reason| reason != "end_turn")
     {
@@ -160,7 +200,18 @@ fn pi(output: &str, work: &Path) -> Option<(String, String)> {
         match e["type"].as_str()? {
             "message_start" | "message_end" if answer.is_none() => match e["message"]["role"].as_str()? {
                 "user" | "system" => (),
-                "assistant" if e["type"] == "message_start" => (),
+                "assistant" if e["type"] == "message_start" => {
+                    let m = &e["message"];
+                    if !m["errorMessage"].is_null()
+                        || (!m["stopReason"].is_null() && m["stopReason"] != "pending" && m["stopReason"] != "stop")
+                        || m["content"]
+                            .as_array()?
+                            .iter()
+                            .any(|b| b["type"] != "text" && b["type"] != "thinking")
+                    {
+                        return None;
+                    }
+                }
                 "assistant" => answer = Some(assistant(&e["message"])?),
                 _ => return None,
             },
@@ -173,10 +224,13 @@ fn pi(output: &str, work: &Path) -> Option<(String, String)> {
                 let text = answer?;
                 let end = events.next()??;
                 let settled = events.next()??;
-                if assistant(&e["message"])? != text
+                let messages = end["messages"].as_array()?;
+                let (last, prior) = messages.split_last()?;
+                if prior.iter().any(|m| m["role"] != "user" && m["role"] != "system")
+                    || assistant(&e["message"])? != text
                     || end["type"] != "agent_end"
                     || end["willRetry"] != false
-                    || assistant(end["messages"].as_array()?.last()?)? != text
+                    || assistant(last)? != text
                     || settled["type"] != "agent_settled"
                     || settled["aborted"] != false
                     || events.next().is_some()
@@ -206,7 +260,7 @@ mod tests {
             true,
             result.to_string().as_bytes(),
             Path::new("."),
-            [Some("private-prompt"), None],
+            "private-prompt",
         )
         .is_ok()
     }

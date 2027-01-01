@@ -24,6 +24,17 @@ impl std::fmt::Display for TerminationUnknown {
 
 impl std::error::Error for TerminationUnknown {}
 
+#[derive(Debug)]
+pub(super) struct Failed(&'static str);
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Failed {}
+
 struct Group {
     child: Child,
     pid: Pid,
@@ -74,7 +85,7 @@ pub(super) fn capture(
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| anyhow::anyhow!("cannot launch local provider"))?;
     let pid = Pid::from_child(&child);
@@ -85,15 +96,23 @@ pub(super) fn capture(
     };
     let mut stdin = group.child.stdin.take();
     let mut stdout = group.child.stdout.take().unwrap();
+    let mut stderr = group.child.stderr.take().unwrap();
+    let mut diagnostics = Vec::new();
+    const DIAGNOSTIC_LIMIT: usize = 65536;
     let mut output = Vec::new();
     let mut buf = [0; 16384];
     let start = Instant::now();
 
     // Bound both directions without blocking on a full pipe or a reader thread
     // waiting for EOF from a grandchild.
+    if fcntl_setfl(stdin.as_ref().unwrap(), OFlags::NONBLOCK).is_err()
+        || fcntl_setfl(&stdout, OFlags::NONBLOCK).is_err()
+        || fcntl_setfl(&stderr, OFlags::NONBLOCK).is_err()
+    {
+        group.stop()?;
+        return Err(TerminationUnknown.into());
+    }
     let result = (|| -> Result<bool> {
-        fcntl_setfl(stdin.as_ref().unwrap(), OFlags::NONBLOCK)?;
-        fcntl_setfl(&stdout, OFlags::NONBLOCK)?;
         loop {
             if cancelled() {
                 return Ok(false);
@@ -109,6 +128,17 @@ pub(super) fn capture(
             }
             if input.is_empty() {
                 stdin.take();
+            }
+            match stderr.read(&mut buf) {
+                Ok(n) => {
+                    ensure!(
+                        diagnostics.len() + n <= DIAGNOSTIC_LIMIT,
+                        "provider diagnostics too large"
+                    );
+                    diagnostics.extend_from_slice(&buf[..n]);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => (),
+                Err(_) => bail!("provider diagnostics failed"),
             }
             match stdout.read(&mut buf) {
                 Ok(n) if n != 0 => {
@@ -129,26 +159,76 @@ pub(super) fn capture(
     })();
     drop(stdin);
     let status = group.stop()?;
+    // Always confirm *both* writers are gone, even for oversized output.
+    finish_output(stderr, &mut diagnostics, DIAGNOSTIC_LIMIT)?;
     finish_output(stdout, &mut output, limit)?;
+    ensure!(diagnostics.len() <= DIAGNOSTIC_LIMIT, "provider diagnostics too large");
+    ensure!(output.len() <= limit, "provider output too large");
     if !result? {
         return Ok(None);
     }
-    ensure!(
-        status.success() && input.is_empty(),
-        "provider failed, check credentials and settings"
-    );
+    if !status.success() || !input.is_empty() {
+        bail!(Failed(failure(&diagnostics, &output)))
+    }
     Ok(Some(output))
+}
+
+// Classify privately. Even a single line from a CLI can contain a token, a
+// prompt, an account identifier or details of the host.
+pub(super) fn login_failure(error: &str) -> bool {
+    [
+        "not logged in",
+        "not signed in",
+        "login required",
+        "authentication failed",
+        "unauthorized",
+        "401",
+        "invalid api key",
+        "expired token",
+        "token expired",
+        "token refresh",
+        "refresh token",
+        "oauth",
+        "credentials",
+    ]
+    .iter()
+    .any(|k| error.contains(k))
+}
+
+fn failure(stderr: &[u8], stdout: &[u8]) -> &'static str {
+    let errors = [stderr, stdout].map(|s| String::from_utf8_lossy(s).to_ascii_lowercase());
+    let has = |keys: &[&str]| errors.iter().any(|s| keys.iter().any(|k| s.contains(k)));
+    if errors.iter().any(|e| login_failure(e)) {
+        "login unavailable or expired"
+    } else if has(&["no models", "no api key", "no available models"]) {
+        "no authenticated built-in model available"
+    } else if has(&[
+        "unexpected argument",
+        "unknown option",
+        "cannot be used with",
+        "unrecognized option",
+    ]) {
+        "incompatible CLI options"
+    } else if has(&["operation not permitted", "permission denied", "sandbox_apply"]) {
+        "access denied under the required isolation policy"
+    } else {
+        "provider exited unsuccessfully"
+    }
 }
 
 // A final write can race waitid. A still-open pipe after group teardown
 // means ownership is uncertain, even when cancellation was requested.
-fn finish_output(stdout: impl Read, output: &mut Vec<u8>, limit: usize) -> Result<()> {
-    stdout
-        .take((limit + 1 - output.len()) as u64)
-        .read_to_end(output)
-        .map_err(|_| TerminationUnknown)?;
-    ensure!(output.len() <= limit, "provider output too large");
-    Ok(())
+fn finish_output(mut pipe: impl Read, output: &mut Vec<u8>, limit: usize) -> Result<()> {
+    // Bound the final drain too. An escaped writer may never close its end.
+    let mut buf = [0; 16384];
+    for _ in 0..128 {
+        let n = pipe.read(&mut buf).map_err(|_| TerminationUnknown)?;
+        if n == 0 {
+            return Ok(());
+        }
+        output.extend_from_slice(&buf[..n.min(limit + 1 - output.len())]);
+    }
+    Err(TerminationUnknown.into())
 }
 
 #[cfg(test)]
@@ -157,9 +237,10 @@ mod tests {
 
     #[test]
     fn unaccounted_writer_means_termination_unknown() {
-        let (reader, _writer) = std::io::pipe().unwrap();
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        writer.write_all(b"oversized data").unwrap();
         fcntl_setfl(&reader, OFlags::NONBLOCK).unwrap();
-        let error = finish_output(reader, &mut Vec::new(), 1024).unwrap_err();
+        let error = finish_output(reader, &mut Vec::new(), 1).unwrap_err();
         assert!(error.is::<TerminationUnknown>());
     }
 

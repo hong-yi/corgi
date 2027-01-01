@@ -2,12 +2,21 @@
 //! The caller owns routing, authorization, identity and cancellation state.
 #![cfg(unix)]
 
+#[cfg(any(test, feature = "fixture-providers"))]
+mod fixture_login;
+#[cfg(test)]
+mod fixtures;
+#[cfg(not(feature = "fixture-providers"))]
+mod login;
+#[cfg(feature = "fixture-providers")]
+use fixture_login as launch;
+#[cfg(not(feature = "fixture-providers"))]
+use login as launch;
 mod process;
 mod protocol;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, ensure};
 pub use process::TerminationUnknown;
-use std::env;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -31,24 +40,20 @@ pub enum Outcome {
 }
 
 impl Provider {
+    fn login_hint(self) -> &'static str {
+        match self {
+            Provider::Codex => "check the default Codex file login with `codex login status`",
+            Provider::Claude => "check the default Claude login with `claude auth status`",
+            Provider::Pi => "check the default Pi login with `pi auth login <provider>` outside Corgi",
+        }
+    }
+
     fn info(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Codex => ("codex", "0.180.0", "codex-cli 0.180.0"),
             Self::Claude => ("claude", "2.1.358", "2.1.358 (Claude Code)"),
             Self::Pi => ("pi", "1.12.0", "1.12.0"),
         }
-    }
-
-    fn executable(self) -> Result<PathBuf> {
-        let (name, _, _) = self.info();
-        env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(name))
-            .find(|file| {
-                file.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-            .with_context(|| format!("{name} not found on PATH"))
     }
 }
 
@@ -73,7 +78,7 @@ impl Scratch {
         let mut cmd = Command::new(exe);
         cmd.env_clear()
             .current_dir(&self.work)
-            .env("PATH", "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
+            .env("PATH", "/usr/bin:/bin")
             .env("LANG", "en_US.UTF-8")
             .env("TMPDIR", self.home.path().join("tmp"))
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
@@ -85,25 +90,24 @@ impl Scratch {
     }
 }
 
-fn checked(provider: Provider, cancelled: &mut impl FnMut() -> bool) -> Result<Option<PathBuf>> {
-    let exe = provider.executable()?;
+fn checked(provider: Provider, exe: &Path, cancelled: &mut impl FnMut() -> bool) -> Result<bool> {
     let scratch = Scratch::new()?;
-    let mut cmd = scratch.command(&exe);
+    let mut cmd = scratch.command(exe);
     cmd.arg("--version");
     let Some(bytes) = process::capture(&mut cmd, b"", 256, Duration::from_secs(5), cancelled)? else {
-        return Ok(None);
+        return Ok(false);
     };
     let (name, version, banner) = provider.info();
     ensure!(
         bytes.trim_ascii() == banner.as_bytes(),
         "unsupported {name} version, expected {version}"
     );
-    Ok(Some(exe))
+    Ok(true)
 }
 
 /// Check the exact CLI banner without authentication or a model request.
 pub fn probe(provider: Provider) -> Result<String> {
-    checked(provider, &mut || false)?;
+    checked(provider, &launch::executable(provider)?, &mut || false)?;
     Ok(provider.info().1.into())
 }
 
@@ -138,6 +142,7 @@ fn configure(cmd: &mut Command, provider: Provider, work: &Path) -> Result<()> {
             for setting in [
                 "permissions.text.network.enabled=false",
                 "shell_environment_policy.inherit=\"none\"",
+                "cli_auth_credentials_store=\"file\"",
                 "history.persistence=\"none\"",
                 "project_doc_max_bytes=0",
                 "mcp_servers={}",
@@ -177,7 +182,7 @@ fn configure(cmd: &mut Command, provider: Provider, work: &Path) -> Result<()> {
         Provider::Claude => {
             cmd.args([
                 "--print",
-                "--bare",
+                "--restricted",
                 "--safe-mode",
                 "--setting-sources",
                 "",
@@ -185,6 +190,8 @@ fn configure(cmd: &mut Command, provider: Provider, work: &Path) -> Result<()> {
                 r#"{"disableAllHooks":true}"#,
                 "--tools",
                 "",
+                "--disallowedTools",
+                "mcp__*",
                 "--disable-slash-commands",
                 "--strict-mcp-config",
                 "--no-chrome",
@@ -218,22 +225,6 @@ fn configure(cmd: &mut Command, provider: Provider, work: &Path) -> Result<()> {
     Ok(())
 }
 
-fn credential(provider: Provider) -> Result<Option<(&'static str, String)>> {
-    let key = |name| env::var(name).ok().filter(|s| !s.is_empty());
-    Ok(match provider {
-        Provider::Codex => key("CODEX_API_KEY")
-            .or_else(|| key("OPENAI_API_KEY"))
-            .map(|s| ("CODEX_API_KEY", s)),
-        Provider::Claude => key("ANTHROPIC_API_KEY").map(|s| ("ANTHROPIC_API_KEY", s)),
-        Provider::Pi => match (key("OPENAI_API_KEY"), key("ANTHROPIC_API_KEY")) {
-            (Some(_), Some(_)) => bail!("Pi requires a single provider API key"),
-            (Some(s), None) => Some(("OPENAI_API_KEY", s)),
-            (None, Some(s)) => Some(("ANTHROPIC_API_KEY", s)),
-            _ => None,
-        },
-    })
-}
-
 fn prompt(planner: bool, text: &str) -> String {
     let role = if planner {
         "You are the managed lead. Plan briefly and yield. Propose 1-4 independent text-only tasks for the selected worker. Include all needed context. If clarification or additional access is needed, ask one question in report and return an empty tasks array."
@@ -255,6 +246,24 @@ pub fn run(
     _cwd: &Path,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<Outcome> {
+    run_with(
+        provider,
+        planner,
+        text,
+        launch::executable,
+        launch::command,
+        &mut cancelled,
+    )
+}
+
+fn run_with(
+    provider: Provider,
+    planner: bool,
+    text: &str,
+    executable: impl FnOnce(Provider) -> Result<PathBuf>,
+    command: impl FnOnce(Provider, &Path, &Scratch) -> Result<Command>,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<Outcome> {
     ensure!(
         !text.trim().is_empty() && text.len() <= 16384 && !text.contains('\0'),
         "expected 1–16384 bytes of text"
@@ -262,32 +271,30 @@ pub fn run(
     if cancelled() {
         return Ok(Outcome::Cancelled);
     }
-    let Some(exe) = checked(provider, &mut cancelled)? else {
+    let exe = executable(provider)?;
+    if !checked(provider, &exe, cancelled)? {
         return Ok(Outcome::Cancelled);
-    };
-    let scratch = Scratch::new()?;
-    let mut cmd = scratch.command(&exe);
-    configure(&mut cmd, provider, &scratch.work)?;
-    let auth = credential(provider)?;
-    if let Some((name, value)) = &auth {
-        cmd.env(name, value);
     }
+    let scratch = Scratch::new()?;
+    let mut cmd = command(provider, &exe, &scratch)?;
+    configure(&mut cmd, provider, &scratch.work)?;
     let input = prompt(planner, text);
     let Some(bytes) = process::capture(
         &mut cmd,
         input.as_bytes(),
         1024 * 1024,
         Duration::from_secs(180),
-        &mut cancelled,
-    )?
+        cancelled,
+    )
+    .map_err(|err| {
+        if err.is::<process::Failed>() {
+            anyhow::anyhow!("{provider:?} {err}, {}", provider.login_hint())
+        } else {
+            err
+        }
+    })?
     else {
         return Ok(Outcome::Cancelled);
     };
-    protocol::parse(
-        provider,
-        planner,
-        &bytes,
-        &scratch.work,
-        [Some(input.as_str()), auth.as_ref().map(|(_, s)| s.as_str())],
-    )
+    protocol::parse(provider, planner, &bytes, &scratch.work, &input)
 }
