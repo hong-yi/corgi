@@ -2,7 +2,7 @@
 //! The launch token travels in the terminal environment, outside argv and
 //! mutable labels. Only explicit provider jobs carry text.
 
-use crate::state::{private, publish, read, token};
+use crate::state::{check_path, private, publish, read, token, valid_id};
 use crate::{executable, independent, path_str, provider};
 use anyhow::{Context, Result, ensure};
 use corgi_tasks::{Control, Fake, Launch, Observation, Route};
@@ -18,7 +18,12 @@ pub(crate) struct Manifest {
     pub launch: Launch,
     pub token: String,
     pub argv: Vec<String>,
+    /// Public, independent of the runner secret. Absent on older launches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
 }
+
+pub(crate) const NONCE_LABEL: &str = "corgi.launch";
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 pub(crate) struct Handshake {
@@ -46,22 +51,32 @@ fn load<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<Option<T>> {
         .transpose()
 }
 
-pub(crate) fn labels(launch: &Launch) -> Value {
-    let mut labels = json!({
-        "corgi.attempt":launch.attempt.0.to_string(),
-        "corgi.task":launch.task.0.to_string(),
-        "corgi.request":launch.request.0.to_string(),
-        "corgi.project":launch.project.0.to_string()
-    });
-    if let Some(job) = &launch.job {
-        labels["corgi.provider"] = json!(job.provider);
-        labels["corgi.role"] = json!(if launch.route == Route::Lead {
-            "planner"
-        } else {
-            "worker"
-        });
+impl Manifest {
+    pub fn selector(&self) -> Result<Value> {
+        let mut labels = json!({"corgi.attempt": self.launch.attempt.0.to_string()});
+        if let Some(nonce) = &self.nonce {
+            ensure!(valid_id(nonce) && nonce != &self.token, "invalid public launch ID");
+            labels[NONCE_LABEL] = json!(nonce);
+        }
+        Ok(labels)
     }
-    labels
+
+    pub fn labels(&self) -> Result<Value> {
+        let launch = &self.launch;
+        let mut labels = self.selector()?;
+        labels["corgi.task"] = json!(launch.task.0.to_string());
+        labels["corgi.request"] = json!(launch.request.0.to_string());
+        labels["corgi.project"] = json!(launch.project.0.to_string());
+        if let Some(job) = &launch.job {
+            labels["corgi.provider"] = json!(job.provider);
+            labels["corgi.role"] = json!(if launch.route == Route::Lead {
+                "planner"
+            } else {
+                "worker"
+            });
+        }
+        Ok(labels)
+    }
 }
 
 fn command(provider: bool) -> (&'static str, &'static str) {
@@ -82,6 +97,7 @@ fn argv(dir: &Path, provider: bool) -> Result<Vec<String>> {
 }
 
 pub(crate) fn prepare(dir: &Path, launch: &Launch) -> Result<(Vec<String>, Value)> {
+    check_path(dir)?;
     let cwd = if let Some(job) = &launch.job {
         ensure!(
             launch.fake == Fake::Complete && provider::valid_job(job),
@@ -100,8 +116,9 @@ pub(crate) fn prepare(dir: &Path, launch: &Launch) -> Result<(Vec<String>, Value
         launch: launch.clone(),
         token: token()?,
         argv: argv(dir, real)?,
+        nonce: Some(token()?),
     };
-    let params = independent(cwd, labels(launch), json!({(key):manifest.token}))?;
+    let params = independent(cwd, manifest.labels()?, json!({(key):manifest.token}))?;
     DirBuilder::new().mode(0o700).create(dir)?;
     publish(dir, "launch", &serde_json::to_vec(&manifest)?, false)?;
     Ok((manifest.argv, params))
@@ -133,6 +150,7 @@ pub(crate) fn gate(fake: Fake) -> Option<Control> {
 // A second copy of the runner cannot replace a claimed handshake. The
 // command, token and job kind must agree before any provider is probed.
 fn claim(dir: &Path, real: bool) -> Result<(Launch, Handshake)> {
+    check_path(dir)?;
     private(dir)?;
     let manifest: Manifest = load(dir, "launch")?.context("missing launch record")?;
     let runner = Handshake {

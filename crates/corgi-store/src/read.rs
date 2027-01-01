@@ -159,7 +159,7 @@ pub(super) fn snapshot(db: &Connection, id: ProjectId, page: Page) -> Result<Rep
     )?);
     let mut task_query = db.prepare(
         "SELECT t.id AS task_id, t.provider, t.parent_id, a.session,
-                a.id AS attempt_id, a.state, a.terminal, a.reason, a.action, a.report,
+                a.id AS attempt_id, a.state, nullif(a.terminal, '') AS terminal, a.reason, a.action, a.report,
                 a.report IS NOT NULL AND a.read_ms IS NULL AS unread
          FROM tasks t LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE task_id = t.id)
          WHERE t.request_id = ? ORDER BY t.id",

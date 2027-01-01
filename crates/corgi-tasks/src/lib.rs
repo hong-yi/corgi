@@ -339,8 +339,8 @@ impl std::fmt::Debug for Job {
     }
 }
 
-/// A committed reservation. Only a fresh return from [`Store::reserve_next`] permits
-/// one launch. The supervisor uses the root as cwd and labels the terminal with
+/// A committed reservation. Only a fresh return from [`Store::reserve_next`] followed
+/// by [`Store::begin_launch`] permits one launch. The supervisor labels the terminal with
 /// these IDs. The fake runner needs no request text or shell command.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Launch {
@@ -371,6 +371,9 @@ pub enum Control {
 pub struct ActiveAttempt {
     pub launch: Launch,
     pub state: TaskState,
+    /// Positive proof that no launch RPC was permitted. Legacy attempts lack this proof.
+    #[serde(default)]
+    pub preparing: bool,
     pub terminal: Option<String>,
     pub control: Option<Control>,
 }
@@ -428,11 +431,15 @@ pub trait Store {
     /// Apply byte and queue limits, validate IDs and make repeated controls idempotent.
     fn command(&mut self, command: Command, now_ms: i64) -> Result<Reply>;
 
-    /// Rotate across ready requests and persist a new starting attempt and the
+    /// Rotate across ready requests and persist a preparing reservation and the
     /// fairness cursor before returning. Allow one active attempt per task and, per
     /// project, [`LEAD_SLOTS`] planning jobs plus [`WORKER_SLOTS`] direct jobs. Starting, blocked,
     /// cancelling and unknown attempts still occupy slots. None means no work fits.
     fn reserve_next(&mut self, now_ms: i64) -> Result<Option<Launch>>;
+
+    /// Durably clear `preparing` exactly once, immediately before the launch RPC.
+    /// After this commits a missing terminal is ambiguous, even across a crash.
+    fn begin_launch(&mut self, attempt: AttemptId) -> Result<()>;
 
     /// Include every unresolved reservation, even those without addresses. On
     /// restart reconcile these against owned terminals and receipts before dispatch.
@@ -627,6 +634,7 @@ mod tests {
                 job: None,
             },
             state,
+            preparing: false,
             terminal: Some("t3".into()),
             control: Some(Control::Approve),
         });

@@ -55,6 +55,7 @@ fn independent(cwd: &Path, labels: Value, env: Value) -> Result<Value> {
 /// Send a single local command. A failed exchange may have committed. Retry
 /// a submission with its original caller, key and payload.
 pub async fn call(transport: &Transport, state_dir: &Path, cmd: Command) -> Result<Reply> {
+    state::check_path(state_dir)?;
     if let Transport::Spawn { program, args, .. } = transport {
         ensure!(
             program.file_name().is_some_and(|p| p == "hc") && args.len() == 1 && args[0] == "connect",

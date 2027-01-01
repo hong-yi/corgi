@@ -2,7 +2,7 @@
 //! An address or a zero exit alone is never a completion receipt.
 
 use crate::provider;
-use crate::runner::{Evidence, Outcome, gate, labels};
+use crate::runner::{Evidence, NONCE_LABEL, Outcome, gate};
 use corgi_tasks::{ActiveAttempt, Control, Fake, Observation, TaskState};
 use hc_proto::Terminal;
 
@@ -28,8 +28,16 @@ fn local_terminal_id(address: &str) -> bool {
 }
 
 pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evidence, starting: bool) -> Decision {
-    let [term] = terms else {
+    // Legacy queries can also return qualified launches from another store.
+    // Never allow a qualified terminal to stand in for an unqualified one.
+    let mut matches = terms
+        .iter()
+        .filter(|t| t.labels.get(NONCE_LABEL) == evidence.manifest.nonce.as_ref());
+    let (Some(term), None) = (matches.next(), matches.next()) else {
         return unknown("Missing or duplicate attempt terminal");
+    };
+    let Ok(labels) = evidence.manifest.labels() else {
+        return unknown("Invalid public launch ID");
     };
     let launch = &active.launch;
     let address = &term.address;
@@ -38,7 +46,7 @@ pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evid
         || !local_terminal_id(address)
         || active.terminal.as_ref().is_some_and(|t| t != address)
         || term.argv != evidence.manifest.argv
-        || labels(launch)
+        || labels
             .as_object()
             .unwrap()
             .iter()
@@ -170,11 +178,17 @@ mod tests {
             terminal: address.into(),
             pid: 731,
         };
+        let manifest = Manifest {
+            launch: launch.clone(),
+            token: runner.token.clone(),
+            argv: vec!["runner".into()],
+            nonce: None,
+        };
         let term = Terminal {
             address: runner.terminal.clone(),
             pid: Some(runner.pid),
-            argv: vec!["runner".into()],
-            labels: serde_json::from_value(labels(&launch)).unwrap(),
+            argv: manifest.argv.clone(),
+            labels: serde_json::from_value(manifest.labels().unwrap()).unwrap(),
             state: "finished".into(),
             reason: Some("exited".into()),
             exit_code: Some(0),
@@ -182,11 +196,7 @@ mod tests {
             ..Default::default()
         };
         let evidence = Evidence {
-            manifest: Manifest {
-                launch: launch.clone(),
-                token: runner.token.clone(),
-                argv: term.argv.clone(),
-            },
+            manifest,
             runner: Some(runner.clone()),
             control: None,
             outcome: Some(Message {
@@ -197,6 +207,7 @@ mod tests {
         let active = ActiveAttempt {
             launch,
             state: TaskState::Starting,
+            preparing: false,
             terminal: None,
             control: None,
         };
@@ -215,8 +226,8 @@ mod tests {
             provider: Provider::Pi,
             text: "private".into(),
         });
-        term.labels = serde_json::from_value(labels(&active.launch)).unwrap();
         evidence.manifest.launch = active.launch.clone();
+        term.labels = serde_json::from_value(evidence.manifest.labels().unwrap()).unwrap();
         evidence.outcome.as_mut().unwrap().value = Outcome::Provider(Observation::Completed {
             session: "session".into(),
             report: "done".into(),
@@ -248,9 +259,41 @@ mod tests {
         let core = std::fs::File::open(base.path()).unwrap();
         let (evidence, _) = crate::receipts::Receipts::read(&core, launch.attempt).unwrap();
         assert!(evidence.manifest.launch == launch);
+        assert!(evidence.manifest.nonce.is_some());
+        assert_eq!(
+            params["labels"][NONCE_LABEL],
+            evidence.manifest.nonce.as_ref().unwrap().as_str()
+        );
+        assert!(
+            !serde_json::json!([argv, params["labels"]])
+                .to_string()
+                .contains(&evidence.manifest.token)
+        );
         assert!(prepare(&dir, &launch).is_err());
         launch.job.as_mut().unwrap().text.push('!');
         assert!(prepare(&base.path().join("oversized"), &launch).is_err());
+    }
+
+    #[test]
+    fn only_one_terminal_in_the_manifest_namespace_can_match() {
+        let (active, legacy, mut e) = fixture("t2");
+        let old = serde_json::to_vec(&e.manifest).unwrap();
+        assert!(!String::from_utf8_lossy(&old).contains("nonce"));
+        e.manifest = serde_json::from_slice(&old).unwrap();
+        let mut qualified = legacy.clone();
+        qualified.labels.insert(NONCE_LABEL.into(), "a".repeat(32));
+        let both = [legacy.clone(), qualified.clone()];
+        assert!(decide(&active, &both, &e, false).cleanup);
+        ambiguous(decide(&active, std::slice::from_ref(&qualified), &e, false));
+
+        e.manifest.nonce = Some("a".repeat(32));
+        assert!(decide(&active, &both, &e, false).cleanup);
+        ambiguous(decide(&active, &[legacy], &e, false));
+        ambiguous(decide(&active, &[qualified.clone(), qualified.clone()], &e, false));
+        e.manifest.nonce = Some("b".repeat(32));
+        ambiguous(decide(&active, &[qualified], &e, false));
+        e.manifest.token = "b".repeat(32);
+        assert!(e.manifest.selector().is_err());
     }
 
     #[test]

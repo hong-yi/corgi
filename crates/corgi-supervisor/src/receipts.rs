@@ -1,6 +1,6 @@
 //! Keep the exact records used for reconciliation open through the commit.
 //! Only the current attempt is eligible. No deferred queue or history walk.
-use crate::runner::Evidence;
+use crate::runner::{Evidence, Manifest};
 use crate::state::{open_record, read_record};
 use anyhow::{Context, Result, ensure};
 use corgi_tasks::AttemptId;
@@ -66,7 +66,7 @@ fn same_entry(parent: &File, name: &str, file: &File) -> Result<()> {
 }
 
 impl Receipts {
-    pub fn read(core: &File, id: AttemptId) -> Result<(Evidence, Self)> {
+    pub fn open(core: &File, id: AttemptId) -> Result<(Manifest, Self)> {
         let name = format!("attempt-{}", id.0);
         let dir = openat(core, &name, DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?.into();
         private(&dir)?;
@@ -76,15 +76,28 @@ impl Receipts {
             records: Vec::with_capacity(4),
             canonical: true,
         };
+        let manifest: Manifest = files.load("launch")?.context("missing launch record")?;
+        ensure!(manifest.launch.attempt == id, "wrong launch record");
+        Ok((manifest, files))
+    }
+
+    // Read mutable evidence after the terminal snapshot. A runner may finish
+    // during the RPC. Keep the original manifest descriptor through cleanup.
+    pub fn evidence(mut self, manifest: Manifest) -> Result<(Evidence, Self)> {
         let evidence = Evidence {
-            manifest: files.load("launch")?.context("missing launch record")?,
-            runner: files.load("runner")?,
-            outcome: files.load("outcome")?,
-            control: files.load("control")?,
+            manifest,
+            runner: self.load("runner")?,
+            outcome: self.load("outcome")?,
+            control: self.load("control")?,
         };
-        files.canonical &=
-            evidence.manifest.launch.attempt == id && evidence.runner.is_some() && evidence.outcome.is_some();
-        Ok((evidence, files))
+        self.canonical &= evidence.runner.is_some() && evidence.outcome.is_some();
+        Ok((evidence, self))
+    }
+
+    #[cfg(test)]
+    pub fn read(core: &File, id: AttemptId) -> Result<(Evidence, Self)> {
+        let (manifest, files) = Self::open(core, id)?;
+        files.evidence(manifest)
     }
 
     fn load<T: DeserializeOwned + Serialize>(&mut self, name: &'static str) -> Result<Option<T>> {

@@ -24,23 +24,17 @@ fn directory(state: &State, id: AttemptId) -> PathBuf {
     state.core.join(format!("attempt-{}", id.0))
 }
 
-async fn launch(state: &State, client: &Client, job: &Launch) -> Observation {
+async fn launch(state: &State, store: &RefCell<impl Store>, client: &Client, job: &Launch) -> Result<Observation> {
     let dir = directory(state, job.attempt);
-    let (argv, params) = match prepare(&dir, job) {
-        Ok(args) => args,
-        Err(_) if dir.exists() => {
-            return Observation::Unknown {
-                reason: "Cannot establish unique launch evidence".into(),
-            };
-        }
-        Err(_) => {
-            return Observation::Failed {
-                report: "Could not prepare local task launch".into(),
-            };
-        }
+    let Ok((argv, params)) = prepare(&dir, job) else {
+        return Ok(Observation::Failed {
+            report: "Could not prepare local task launch".into(),
+        });
     };
     let args = argv.iter().map(String::as_str).collect::<Vec<_>>();
-    match timeout(RPC, client.run(&args, params)).await {
+    // Never infer the outcome of a failed commit. Recovery reads the durable phase.
+    store.borrow_mut().begin_launch(job.attempt)?;
+    Ok(match timeout(RPC, client.run(&args, params)).await {
         Ok(Ok(term)) => Observation::Launched { terminal: term.address },
         Ok(Err(e)) if matches!(e.kind(), Some("usage" | "invalid_params")) => Observation::Failed {
             report: "Core rejected task launch".into(),
@@ -51,7 +45,7 @@ async fn launch(state: &State, client: &Client, job: &Launch) -> Observation {
                 reason: "Core did not confirm launch".into(),
             }
         }
-    }
+    })
 }
 
 #[derive(Deserialize)]
@@ -68,28 +62,46 @@ async fn cycle(
     let pending = store.borrow().active_attempts()?;
     ensure!(pending.len() <= MAX_ACTIVE, "too many unresolved attempts");
     starting.retain(|_, until| *until > Instant::now());
-    let mut lists = HashMap::new();
-    // Fetch only outstanding IDs, including finished terminals. A core
-    // with a long history must not send it all on each poll.
-    for active in &pending {
-        let id = active.launch.attempt;
-        let params = json!({"all":true,"labels":{"corgi.attempt":id.0.to_string()}});
-        let list: List = timeout(RPC, client.call_as("terminal.list", params)).await??;
-        lists.insert(id, list.terminals);
-    }
     let mut count = 0;
     if !pending.is_empty() {
+        // No RPC could have been sent for these reservations, even if a
+        // launch file exists. Resolve them before waiting on any core calls.
+        for active in pending.iter().filter(|a| a.preparing) {
+            let observation = if active.control == Some(Control::Cancel) {
+                Observation::Cancelled
+            } else {
+                Observation::Failed {
+                    report: "Task preparation interrupted before launch".into(),
+                }
+            };
+            store.borrow_mut().observe(active.launch.attempt, observation, now())?;
+        }
         let core = open_core(&state.core)?;
+        let mut lists = HashMap::new();
+        for active in pending.iter().filter(|a| !a.preparing) {
+            let id = active.launch.attempt;
+            let Ok((manifest, files)) = Receipts::open(&core, id) else {
+                continue;
+            };
+            let Ok(labels) = manifest.selector() else {
+                continue;
+            };
+            let params = json!({"all":true,"labels":labels});
+            let list: List = timeout(RPC, client.call_as("terminal.list", params)).await??;
+            lists.insert(id, (list.terminals, manifest, files));
+        }
         let mut completed = Vec::new();
         // Intake may have committed a cancellation during the RPCs.
         let mut writer = store.borrow_mut();
         for active in writer.active_attempts()? {
             let id = active.launch.attempt;
             let dir = directory(state, id);
-            let evidence = Receipts::read(&core, id);
-            let decision = match (&evidence, lists.get(&id)) {
-                (Ok((e, _)), Some(terms)) => decide(&active, terms, e, starting.contains_key(&id)),
-                _ => unknown("Missing or invalid private attempt evidence"),
+            let evidence = lists
+                .remove(&id)
+                .and_then(|(terms, manifest, files)| files.evidence(manifest).ok().map(|(e, files)| (terms, e, files)));
+            let decision = match &evidence {
+                Some((terms, e, _)) => decide(&active, terms, e, starting.contains_key(&id)),
+                None => unknown("Missing or invalid private attempt evidence"),
             };
             for observation in decision.observations {
                 if matches!(observation, Observation::Unknown { .. })
@@ -99,10 +111,11 @@ async fn cycle(
                 }
                 writer.observe(id, observation, now())?;
             }
+            let Some((_, evidence, files)) = evidence else { continue };
             if decision.cleanup {
-                completed.push((id, evidence?.1));
+                completed.push((id, files));
             } else if let Some(control) = decision.control
-                && let Some(runner) = evidence?.0.runner
+                && let Some(runner) = evidence.runner
                 && let Err(e) = deliver(&dir, &runner, control)
             {
                 // Leave the intent pending for retry without holding up
@@ -127,7 +140,7 @@ async fn cycle(
             break;
         };
         state.pin()?;
-        let mut observation = launch(state, client, &job).await;
+        let mut observation = launch(state, store, client, &job).await?;
         if matches!(observation, Observation::Launched { .. }) {
             starting.insert(job.attempt, Instant::now() + Duration::from_secs(3));
         } else if matches!(observation, Observation::Failed { .. })

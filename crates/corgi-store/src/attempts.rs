@@ -61,8 +61,11 @@ pub(super) fn reserve(db: &Connection, now: i64) -> Result<Option<Launch>> {
         )?;
         (TaskId(task), "dispatched")
     };
+    // An empty address was never a valid terminal (policy::label). Reserve it
+    // for preparation only. NULL retains its legacy meaning: launch possible,
+    // address unknown. Neither representation is a terminal in a snapshot.
     let attempt = AttemptId(db.query_row(
-        "INSERT INTO attempts (task_id, state, reserved_ms) VALUES (?, 'starting', ?) RETURNING id",
+        "INSERT INTO attempts (task_id, state, terminal, reserved_ms) VALUES (?, 'starting', '', ?) RETURNING id",
         params![task.0, now],
         |r| r.get(0),
     )?);
@@ -120,10 +123,12 @@ fn job(row: &Row<'_>) -> Result<ActiveAttempt> {
         None => None,
         _ => bail!("invalid pending control"),
     };
+    let terminal: Option<String> = row.get("terminal")?;
     Ok(ActiveAttempt {
         launch,
         state: read::state(row)?,
-        terminal: row.get("terminal")?,
+        preparing: terminal.as_deref() == Some(""),
+        terminal: terminal.filter(|t| !t.is_empty()),
         control,
     })
 }
@@ -151,6 +156,10 @@ pub(super) fn observe(db: &Connection, id: AttemptId, observation: Observation, 
     let Some(previous) = current(db, id)? else {
         return Ok(());
     };
+    ensure!(
+        !previous.preparing || matches!(observation, Observation::Failed { .. } | Observation::Cancelled),
+        "cannot accept runner evidence before launch intent"
+    );
     let mut next = previous.clone();
     let outcome = policy::observe(&mut next, observation)?;
     if next != previous {
@@ -191,13 +200,19 @@ fn persist(db: &Connection, job: ActiveAttempt, outcome: policy::Outcome, now: i
     let Launch {
         request, task, attempt, ..
     } = job.launch;
+    // A control can commit before recovery inspects an interrupted reservation.
+    let terminal = if job.preparing && !finished {
+        Some(String::new())
+    } else {
+        job.terminal
+    };
     db.execute(
         "UPDATE attempts SET state = ?, terminal = ?, reason = ?, action = ?, control = ?, report = ?,
          session = ?, finished_ms = ?
          WHERE id = ?",
         params![
             state,
-            job.terminal,
+            terminal,
             reason,
             action,
             control,

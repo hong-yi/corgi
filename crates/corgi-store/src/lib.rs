@@ -28,10 +28,7 @@ impl SqliteStore {
     /// Open a database file in an existing private directory. Migrations and
     /// version changes commit together. Paths are literal, not SQLite URIs.
     pub fn open(path: &Path) -> Result<Self> {
-        ensure!(
-            !path.as_os_str().is_empty() && path != Path::new(":memory:"),
-            "expected a database file"
-        );
+        ensure!(path.is_absolute(), "expected an absolute database path");
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
         let mut db = Connection::open_with_flags(path, flags)?;
         // Rebuilding tasks must not cascade to referencing tables. Check all
@@ -162,6 +159,16 @@ impl Store for SqliteStore {
         let launch = attempts::reserve(&tx, now_ms)?;
         tx.commit()?;
         Ok(launch)
+    }
+
+    fn begin_launch(&mut self, attempt: AttemptId) -> Result<()> {
+        // One autocommit statement, under the same FULL sync policy as reserve.
+        let changed = self.db.execute(
+            "UPDATE attempts SET terminal = NULL WHERE id = ? AND state = 'starting' AND terminal = ''",
+            [attempt.0],
+        )?;
+        ensure!(changed == 1, "attempt is not awaiting launch");
+        Ok(())
     }
 
     fn active_attempts(&self) -> Result<Vec<ActiveAttempt>> {

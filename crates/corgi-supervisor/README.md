@@ -1,7 +1,7 @@
 # corgi-supervisor
 
 Local Unix only. The library has no automatic startup hook. Use the selected
-local `hc_proto::Transport` and `paths::state_dir()` from a bounded background
+local `hc_proto::Transport` and an absolute `paths::state_dir()` from a bounded background
 client or the headless CLI. Keep the UI event loop free of waits. The async
 entry point runs on Tokio with IO and time enabled.
 
@@ -66,8 +66,11 @@ the core ID against a versioned Health reply before sending a command. The
 supervisor reconnects through the absolute `HC_TERMINAL_SOCKET` supplied by
 core and verifies its core ID, `HC_TERMINAL_ID` and PID. Runner launches use
 `corgi.project`, `corgi.request`, `corgi.task` and `corgi.attempt` labels with
-decimal IDs. Fake launches keep their original labels and `CORGI_FAKE_TOKEN`.
-They receive no request text. Neither runner reads terminal input.
+decimal IDs. New launches also carry a random public `corgi.launch` ID, saved
+in the private manifest independently of the runner token. It scopes terminal
+lookups when several stores on one core allocate the same attempt number.
+Old manifests match only terminals without that label. Fake runners receive
+`CORGI_FAKE_TOKEN` and no request text. Neither runner reads terminal input.
 
 Only `Command::Dispatch` requests provider work. The independent runner claims
 its private launch with `CORGI_PROVIDER_TOKEN`, probes the selected adapter
@@ -93,13 +96,22 @@ list per outstanding ID every 500 ms, with a three-second RPC deadline.
 Local IPC allows eight simultaneous sessions with a three-second session
 deadline and a four-byte big-endian length before each bounded JSON frame.
 
+Reservations stay in preparation until the supervisor commits launch intent
+immediately before the core RPC. A crash during preparation fails the attempt
+or completes a pending cancellation. Both phases appear as starting in the
+inbox. SQLite uses an empty terminal address for preparation and keeps the
+legacy NULL for a possible launch with no confirmed address. Missing evidence
+after intent leaves the reservation held. Recovery never repeats the RPC.
+
 Private launch, runner, control and outcome records support recovery while
 an attempt is unresolved. After committing a matching clean result, the
 supervisor confirms the attempt left the active set and removes only its
 verified records and empty directory. SQLite retains the history. Conflicting
 evidence, unexpected files or a crash after commit can leave private files
-behind. There is no startup sweep or idle retry. The trust boundary is the
-local Unix user.
+behind. Keep finished managed terminal records available across UI attach
+and pane cleanup. Recovery checks their exit evidence and the CLI can still
+inspect them. There is no startup sweep or idle retry. The trust boundary
+is the local Unix user.
 
 `cargo test -p corgi-supervisor` includes a self-hosting test executable with
 a scratch core and a file-backed test store. It exercises supervisor and fake

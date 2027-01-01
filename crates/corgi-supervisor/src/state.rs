@@ -48,6 +48,18 @@ pub(crate) fn token() -> Result<String> {
     Ok(format!("{:032x}", u128::from_ne_bytes(bytes)))
 }
 
+pub(crate) fn valid_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+pub(crate) fn check_path(path: &Path) -> Result<()> {
+    ensure!(
+        path.is_absolute() && path.file_name().is_some() && path.to_str().is_some(),
+        "expected an absolute UTF-8 managed state path"
+    );
+    Ok(())
+}
+
 /// Publish only complete, synced records. A runner may claim a handshake
 /// exactly once, even when two copies of its argv are started concurrently.
 pub(crate) fn publish(dir: &Path, name: &str, bytes: &[u8], replace: bool) -> Result<()> {
@@ -112,11 +124,8 @@ pub(crate) struct State {
 
 impl State {
     pub fn new(state_dir: &Path, id: &str) -> Result<Self> {
-        ensure!(
-            id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-            "invalid local core ID"
-        );
-        ensure!(!state_dir.as_os_str().is_empty(), "missing state directory");
+        check_path(state_dir)?;
+        ensure!(valid_id(id), "invalid local core ID");
         DirBuilder::new().recursive(true).mode(0o700).create(state_dir)?;
         let tasks = state_dir.canonicalize()?.join("tasks");
         mkdir(&tasks)?;
@@ -176,6 +185,20 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn relative_state_is_rejected_before_creation() {
+        let base = PathBuf::from(format!("relative-{}", token().unwrap()));
+        for path in [
+            base.join("corgi"),
+            base.join(".local/state/corgi"),
+            PathBuf::new(),
+            "/".into(),
+        ] {
+            assert!(State::new(&path, &"a".repeat(32)).is_err());
+        }
+        assert!(!base.exists());
+    }
 
     #[test]
     fn private_records_reject_links_shared_permissions_and_oversized_data() {

@@ -61,6 +61,7 @@ fn submit(db: &mut SqliteStore, p: ProjectId, key: &str, route: Route, fake: Fak
 
 fn reserve(db: &mut SqliteStore) -> Launch {
     let launch = db.reserve_next(41).unwrap().unwrap();
+    db.begin_launch(launch.attempt).unwrap();
     assert_eq!(launch.root, "/local/Shop 雪");
     assert!(launch.task.0 > 0 && launch.attempt.0 > 0);
     launch
@@ -117,6 +118,7 @@ fn migrations_accept_only_the_owned_file_and_supported_version() {
     assert!(path.is_file());
     assert!(SqliteStore::open(dir.path()).is_err());
     assert!(SqliteStore::open(Path::new("")).is_err());
+    assert!(SqliteStore::open(Path::new("relative/tasks.db")).is_err());
     assert!(SqliteStore::open(&dir.path().join("missing/sub.db")).is_err());
     assert!(!dir.path().join("missing").exists());
     drop(db);
@@ -250,6 +252,46 @@ fn submission_retries_precede_capacity_and_preserve_original_receipts() {
 }
 
 #[test]
+fn only_preparing_reservations_prove_no_launch_across_restart() {
+    let (dir, mut db) = database();
+    let p = project(&mut db);
+    for key in ["interrupted", "cancelled", "uncertain", "later"] {
+        submit(&mut db, p, key, Route::Lead, Fake::Complete);
+    }
+    let first = db.reserve_next(1).unwrap().unwrap();
+    let mut db = restart(&dir, db);
+    let active = &db.active_attempts().unwrap()[0];
+    assert!(active.preparing && active.terminal.is_none());
+    assert_eq!(snapshot(&mut db, p).requests[0].tasks[0].terminal, None);
+    assert!(db.observe(first.attempt, running(), 2).is_err());
+    db.observe(first.attempt, failed(), 2).unwrap();
+    assert!(db.begin_launch(first.attempt).is_err());
+
+    let second = db.reserve_next(3).unwrap().unwrap();
+    send(
+        &mut db,
+        Command::Cancel {
+            request: second.request,
+        },
+    );
+    let mut db = restart(&dir, db);
+    let active = &db.active_attempts().unwrap()[0];
+    assert!(active.preparing && active.control == Some(Control::Cancel));
+    assert!(db.begin_launch(second.attempt).is_err());
+    db.observe(second.attempt, Observation::Cancelled, 4).unwrap();
+
+    let third = reserve(&mut db);
+    let mut db = restart(&dir, db);
+    let active = &db.active_attempts().unwrap()[0];
+    assert!(!active.preparing && active.terminal.is_none());
+    assert!(db.begin_launch(third.attempt).is_err());
+    send(&mut db, Command::Cancel { request: third.request });
+    db.observe(third.attempt, missing(), 5).unwrap();
+    assert!(!db.active_attempts().unwrap()[0].preparing);
+    assert!(db.reserve_next(6).unwrap().is_none());
+}
+
+#[test]
 fn reservations_rotate_durably_and_skip_only_saturated_routes() {
     let (dir, mut db) = database();
     let p = project(&mut db);
@@ -267,6 +309,7 @@ fn reservations_rotate_durably_and_skip_only_saturated_routes() {
         db.active_attempts().unwrap()[0],
         ActiveAttempt {
             launch: first.clone(),
+            preparing: false,
             terminal: None,
             state: TaskState::Starting,
             control: None
@@ -761,6 +804,24 @@ fn v1(dir: &TempDir) -> Connection {
     )
     .unwrap();
     raw
+}
+
+#[test]
+fn legacy_starting_without_an_address_is_still_ambiguous() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = v1(&dir);
+    raw.execute_batch("UPDATE attempts SET state='starting', terminal=NULL, control=NULL WHERE id=9;")
+        .unwrap();
+    drop(raw);
+    let mut db = SqliteStore::open(&dir.path().join("tasks.db")).unwrap();
+    let active = &db.active_attempts().unwrap()[0];
+    assert!(!active.preparing && active.terminal.is_none());
+    assert!(db.begin_launch(AttemptId(9)).is_err());
+    db.observe(AttemptId(9), missing(), 3).unwrap();
+    assert!(matches!(
+        db.active_attempts().unwrap()[0].state,
+        TaskState::Unknown { .. }
+    ));
 }
 
 #[test]

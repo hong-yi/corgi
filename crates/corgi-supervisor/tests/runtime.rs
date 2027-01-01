@@ -127,6 +127,7 @@ mod unix {
                                 root: fs::read_to_string(self.path.with_extension("root"))?,
                             },
                             state: TaskState::Queued,
+                            preparing: false,
                             terminal: None,
                             control: None,
                         });
@@ -183,12 +184,29 @@ mod unix {
                 return Ok(None);
             };
             next.state = TaskState::Starting;
+            next.preparing = true;
             let job = next.launch.clone();
             self.save()?;
             if job.attempt == AttemptId(7) {
                 process::exit(7)
             }
             Ok(Some(job))
+        }
+
+        fn begin_launch(&mut self, id: AttemptId) -> Result<()> {
+            if id == AttemptId(12) {
+                // The manifest exists but the RPC isn't permitted yet.
+                process::exit(12)
+            }
+            let row = self.row(id)?;
+            ensure!(row.preparing && row.state == TaskState::Starting, "unexpected launch");
+            row.preparing = false;
+            self.save()?;
+            if id == AttemptId(13) {
+                // Indistinguishable from a lost launch reply.
+                process::exit(13)
+            }
+            Ok(())
         }
 
         fn observe(&mut self, id: AttemptId, o: Observation, _: i64) -> Result<()> {
@@ -298,7 +316,11 @@ mod unix {
     fn submit(id: i64, fake: Fake) -> Command {
         Command::Submit {
             project: ProjectId(1),
-            route: if id == 1 { Route::Lead } else { Route::Direct },
+            route: if matches!(id, 1 | 7 | 8) {
+                Route::Lead
+            } else {
+                Route::Direct
+            },
             fake,
             caller: "client".into(),
             key: id.to_string(),
@@ -323,14 +345,15 @@ mod unix {
         )?)
     }
 
-    async fn stopped(c: &Client) -> Result<()> {
+    async fn stopped(c: &Client, state: &Path) -> Result<()> {
+        let state = state.canonicalize()?;
         timeout(Duration::from_secs(6), async {
             loop {
-                if !terminals(c)
-                    .await?
-                    .iter()
-                    .any(|t| t.is_live() && t.labels.contains_key("corgi.supervisor"))
-                {
+                if !terminals(c).await?.iter().any(|t| {
+                    t.is_live()
+                        && t.labels.contains_key("corgi.supervisor")
+                        && t.argv.iter().any(|arg| Path::new(arg) == state)
+                }) {
                     return Ok(());
                 }
                 sleep(Duration::from_millis(50)).await;
@@ -366,13 +389,13 @@ mod unix {
             root: alias.display().to_string(),
             workspaces: vec![],
         };
-        let Reply::Project(project) = call(&socket, &state, create).await? else {
+        let Reply::Project(project) = call(&socket, &state, create.clone()).await? else {
             bail!("failed create")
         };
         assert_eq!(Path::new(&project.root), core.dir.path().canonicalize()?);
 
         call(&socket, &state, submit(1, Fake::Hold)).await?;
-        stopped(&client).await?;
+        stopped(&client, &state).await?;
         call(&session, &state, Command::Health).await?;
         until(&db, |a| a[0].state == TaskState::Running).await?;
         for i in 2..=5 {
@@ -400,7 +423,7 @@ mod unix {
         assert!(!core.dir.path().join("should-not-exist").exists());
 
         assert!(call(&socket, &state, submit(6, Fake::Complete)).await.is_err());
-        stopped(&client).await?;
+        stopped(&client, &state).await?;
         let (left, right) = tokio::join!(
             call(&session, &state, submit(6, Fake::Complete)),
             call(&socket, &state, submit(6, Fake::Complete))
@@ -427,7 +450,7 @@ mod unix {
         until(&db, |a| a[0].state == TaskState::Succeeded).await?;
         let approve = Command::Approve { attempt: AttemptId(5) };
         assert!(call(&socket, &state, approve).await.is_err());
-        stopped(&client).await?;
+        stopped(&client, &state).await?;
         let cancel = Command::Cancel { request: RequestId(2) };
         assert_eq!(call(&socket, &state, cancel).await?, Reply::Ok);
         until(&db, |a| {
@@ -446,11 +469,11 @@ mod unix {
             assert!(attempt(n).join("launch").is_file());
         }
         call(&socket, &state, submit(7, Fake::Complete)).await?;
-        stopped(&client).await?;
+        stopped(&client, &state).await?;
         call(&socket, &state, Command::Health).await?;
-        until(&db, |a| matches!(a[6].state, TaskState::Unknown { .. })).await?;
+        until(&db, |a| a[6].state == TaskState::Failed).await?;
         call(&socket, &state, submit(8, Fake::Complete)).await?;
-        stopped(&client).await?;
+        stopped(&client, &state).await?;
         while !terminals(&client)
             .await?
             .iter()
@@ -459,7 +482,7 @@ mod unix {
             sleep(Duration::from_millis(50)).await;
         }
         call(&socket, &state, Command::Health).await?;
-        stopped(&client).await?;
+        stopped(&client, &state).await?;
         assert_eq!(Fixture::open(&db)?.rows[7].state, TaskState::Running);
         for name in ["launch", "runner", "outcome"] {
             assert!(attempt(8).join(name).is_file());
@@ -473,13 +496,65 @@ mod unix {
                 .any(|t| t.labels.get("corgi.attempt").is_some_and(|a| a == "7"))
         );
         call(&socket, &state, submit(9, Fake::Complete)).await?;
-        stopped(&client).await?;
+        stopped(&client, &state).await?;
         assert_eq!(Fixture::open(&db)?.rows[8].state, TaskState::Succeeded);
         let leftover = fs::read(attempt(9).join("outcome"))?;
         call(&socket, &state, submit(10, Fake::Complete)).await?;
         until(&db, |a| a[9].state == TaskState::Succeeded && !attempt(10).exists()).await?;
         assert_eq!(fs::read(attempt(9).join("outcome"))?, leftover);
         assert!(!core.dir.path().join("should-not-exist").exists());
+
+        // Even if a directory already exists, preparation failed before intent.
+        fs::create_dir(attempt(11))?;
+        fs::write(attempt(11).join("notes"), "untouched")?;
+        call(&socket, &state, submit(11, Fake::Complete)).await?;
+        until(&db, |a| a[10].state == TaskState::Failed).await?;
+        assert_eq!(fs::read(attempt(11).join("notes"))?, b"untouched");
+
+        for n in [12, 13] {
+            call(&socket, &state, submit(n, Fake::Complete)).await?;
+            stopped(&client, &state).await?;
+            assert!(attempt(n).join("launch").is_file());
+            call(&socket, &state, Command::Health).await?;
+        }
+        until(&db, |a| {
+            a[11].state == TaskState::Failed && matches!(a[12].state, TaskState::Unknown { .. })
+        })
+        .await?;
+        call(&socket, &state, Command::Cancel { request: RequestId(13) }).await?;
+        until(&db, |a| {
+            a[12].control == Some(Control::Cancel) && matches!(a[12].state, TaskState::Unknown { .. })
+        })
+        .await?;
+        assert!(!terminals(&client).await?.iter().any(|t| matches!(
+            t.labels.get("corgi.attempt").map(String::as_str),
+            Some("11" | "12" | "13")
+        )));
+
+        // Both stores allocate attempt 1. The first finished record is still
+        // visible when the second supervisor dies before saving its address.
+        let other = core.dir.path().join("other-state");
+        let other_db = other.join("tasks").join(&client.hello().core.id).join("tasks.db");
+        call(&socket, &other, create).await?;
+        call(&socket, &other, submit(1, Fake::Hold)).await?;
+        stopped(&client, &other).await?;
+        call(&socket, &other, Command::Health).await?;
+        until(&other_db, |a| a[0].state == TaskState::Running).await?;
+        let first = client.get(rows[0].terminal.as_ref().unwrap()).await?;
+        let second = client
+            .get(Fixture::open(&other_db)?.rows[0].terminal.as_ref().unwrap())
+            .await?;
+        assert!(!first.is_live() && second.is_live());
+        assert_ne!(first.labels["corgi.launch"], second.labels["corgi.launch"]);
+        assert_eq!(first.labels["corgi.attempt"], second.labels["corgi.attempt"]);
+        call(&socket, &other, Command::Cancel { request: RequestId(1) }).await?;
+        until(&other_db, |a| {
+            a[0].state == TaskState::Cancelled && !other_db.parent().unwrap().join("attempt-1").exists()
+        })
+        .await?;
+        assert!(!client.get(&second.address).await?.is_live());
+        assert!(!client.get(&first.address).await?.is_live());
+        assert_eq!(Fixture::open(&db)?.rows[0].state, TaskState::Succeeded);
         eprintln!("isolated supervisor and fake runner recovery passed");
         Ok(())
     }
