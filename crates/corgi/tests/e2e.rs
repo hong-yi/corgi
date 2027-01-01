@@ -3855,6 +3855,87 @@ fn task_reply(out: std::process::Output, code: i32) -> serde_json::Value {
 }
 
 #[test]
+fn managed_cli_keeps_probes_local_and_prompt_errors_private() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_corgi"))
+            .env_clear()
+            .env("PATH", "")
+            .arg("task")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    // No hc or provider executable is on this PATH.
+    let providers = task_reply(run(&["providers"]), 0);
+    assert!(!providers.is_null());
+    let invalid = run(&[
+        "dispatch",
+        "--project",
+        "1",
+        "--caller",
+        "test",
+        "--key",
+        "k",
+        "--worker",
+        "codex",
+        "--stdin",
+        "private-prompt",
+    ]);
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-prompt"));
+    let error = task_reply(invalid, 2);
+    assert!(!error.to_string().contains("private-prompt"));
+}
+
+#[test]
+fn managed_destination_requires_confirmation_and_survives_detach() {
+    let Some(core) = Core::start("md") else { return };
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.typ("\x02i");
+    h.wait_for("n create local fake project", 10);
+    h.typ("n");
+    h.wait_for("Draft · F2 Lead", 10);
+    h.typ("left-right\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x1bOS");
+    h.wait_for("Choose worker", 10);
+    h.typ("3");
+    h.wait_for("Lead for Pi worker", 10);
+    h.typ("2\x13");
+    let screen = h.wait_for("^Y confirm", 10).join("\n");
+    for label in ["Claude → Pi", "Trusted text only", "No files", "left-right"] {
+        assert!(screen.contains(label), "{screen}");
+    }
+    // This PTY test never authorizes a provider launch.
+    h.typ("\x1b");
+    h.wait_for("Real · Claude → Pi", 10);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(10), 0);
+    assert!(core.requests().is_empty());
+
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("NORMAL", 10);
+    h.typ("\x02i");
+    h.wait_for("Real · Claude → Pi", 10);
+    h.typ("middle-\x1bOS10");
+    let screen = h.wait_for("Real · Direct → Codex", 10);
+    assert!(screen.join("\n").contains("left-middle-right"));
+    h.typ("\x1bOS0");
+    h.wait_for("Draft · F2 Lead", 10);
+    h.typ("\x13next draft");
+    h.wait_for("Needs you 1", 15);
+    h.typ("\t");
+    h.wait_for("Report (unread)  Fake task", 10);
+    h.typ("\r");
+    h.wait_for("c copy all", 10);
+    assert_eq!(core.requests()[0]["tasks"][0]["unread"], true);
+    h.typ("r");
+    core.wait_requests(|rs| rs[0]["tasks"][0]["unread"] == false);
+    h.typ("\t");
+    h.wait_for("next draft", 10);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(10), 0);
+}
+
+#[test]
 fn managed_composer_queues_while_full_and_restores_the_next_draft() {
     let Some(core) = Core::start("mi") else { return };
     let mut h = Corgi::spawn(&core);

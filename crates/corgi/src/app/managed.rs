@@ -1,4 +1,4 @@
-//! Opt-in intake for local fake projects. The overlay owns input, but project
+//! Opt-in intake for local projects. The overlay owns input, but project
 //! drafts, pending receipts and inboxes outlive it. Only App::handle applies IO results.
 
 mod connection;
@@ -9,7 +9,7 @@ mod view;
 
 use super::{App, Conn, Mode, Msg};
 use connection::{Binding, Choices, Opened, Remote, Writer};
-use corgi_tasks::{Command, ProjectId, Reply, Snapshot, TaskId, TaskState};
+use corgi_tasks::{Command, Dispatch, ProjectId, Provider, Reply, Snapshot, TaskId};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use draft::Book;
 use inbox::Inbox;
@@ -53,10 +53,20 @@ enum Change {
     Snapshot(ProjectId, Result<Snapshot, String>),
 }
 
+/// Only a complete route is persisted. Confirmation is local to this view.
+#[derive(Clone, Copy)]
+enum Prompt {
+    Worker,
+    Lead(Provider),
+    Send,
+    Retry,
+}
+
 struct Session {
     remote: Remote,
     id: ProjectId,
     book: Book,
+    prompt: Option<Prompt>,
     writer: Writer,
     inbox: Inbox,
     wake: watch::Sender<Option<hc_proto::Client>>,
@@ -79,6 +89,7 @@ impl Session {
             writer,
             wake,
             book,
+            prompt: None,
             inbox: Inbox::default(),
             sending: false,
             controlling: false,
@@ -138,11 +149,16 @@ impl Session {
         self.sending = false;
         match reply {
             Ok(Reply::Saved { request, task }) => {
+                let dispatch = self.book.pending.as_ref().and_then(|p| p.draft.dispatch);
                 self.book.saved(n);
                 self.notice = match task {
                     Some(t) => format!("Saved R{} · T{} queued", request.0, t.0),
                     None => format!("Saved R{} · queued for lead", request.0),
                 };
+                if let Some(d) = dispatch {
+                    self.notice
+                        .push_str(&format!(" · {} · text only", view::destination(d)));
+                }
                 self.persist();
                 self.wake.send_modify(|_| {});
             }
@@ -158,18 +174,65 @@ impl Session {
         }
     }
 
+    fn allow_retry(&mut self) {
+        self.retry = None;
+        if let Some(p) = &mut self.book.pending {
+            p.rejected = None;
+        }
+    }
+
     fn compose(&mut self, k: KeyEvent) -> Result<(), &'static str> {
         let ctrl = k.modifiers == KeyModifiers::CONTROL;
+        if let Some(prompt) = self.prompt {
+            match prompt {
+                Prompt::Worker | Prompt::Lead(_) if k.modifiers.is_empty() => {
+                    let choice = match k.code {
+                        KeyCode::Char('0') => None,
+                        KeyCode::Char('1') => Some(Provider::Codex),
+                        KeyCode::Char('2') => Some(Provider::Claude),
+                        KeyCode::Char('3') => Some(Provider::Pi),
+                        _ => return Ok(()),
+                    };
+                    if let Prompt::Lead(worker) = prompt {
+                        self.book.editor_mut().dispatch = Some(Dispatch { lead: choice, worker });
+                    } else if let Some(worker) = choice {
+                        self.prompt = Some(Prompt::Lead(worker));
+                        return Ok(());
+                    } else {
+                        self.book.editor_mut().dispatch = None;
+                    }
+                }
+                Prompt::Send if ctrl && k.code == KeyCode::Char('y') => self.book.queue()?,
+                Prompt::Retry if ctrl && k.code == KeyCode::Char('y') => self.allow_retry(),
+                _ => return Ok(()),
+            }
+            self.notice.clear();
+            self.prompt = None;
+            self.persist();
+            return Ok(());
+        }
         match k.code {
+            KeyCode::F(4) if k.modifiers.is_empty() => {
+                self.prompt = Some(Prompt::Worker);
+                return Ok(());
+            }
             KeyCode::Char('s') if ctrl => {
+                if self.book.editor().dispatch.is_some() {
+                    self.book.check_queue()?;
+                    self.prompt = Some(Prompt::Send);
+                    return Ok(());
+                }
                 self.book.queue()?;
                 self.notice.clear();
             }
             KeyCode::Char('r') if ctrl && !self.sending && self.book.correction.is_none() => {
-                self.retry = None;
-                if let Some(p) = &mut self.book.pending {
-                    p.rejected = None;
+                if (self.retry.is_some() || self.book.rejected().is_some())
+                    && self.book.pending.as_ref().is_some_and(|p| p.draft.dispatch.is_some())
+                {
+                    self.prompt = Some(Prompt::Retry);
+                    return Ok(());
                 }
+                self.allow_retry();
             }
             KeyCode::Char('e') if ctrl => self.book.correct(),
             KeyCode::Char('p' | 'n') if ctrl => self.book.recall(k.code == KeyCode::Char('p')),
@@ -180,11 +243,33 @@ impl Session {
         Ok(())
     }
 
-    fn inbox_key(&mut self, k: KeyEvent) {
+    fn inbox_key(&mut self, k: KeyEvent, screen: ratatui::layout::Rect) {
         if !k.modifiers.is_empty() {
             return;
         }
+        if self.inbox.report_open {
+            if k.code == KeyCode::Char('c') {
+                if let Some(report) = self.inbox.current().and_then(inbox::Row::report) {
+                    let text = view::safe_text(report);
+                    crate::term::host_write(&crate::host_notify::clipboard(
+                        &text,
+                        std::env::var_os("TMUX").is_some(),
+                    ));
+                    self.notice = "Copied full report".into();
+                }
+                return;
+            }
+            if k.code != KeyCode::Char('r') {
+                view::report_key(&mut self.inbox, screen, k.code);
+                return;
+            }
+        }
         match k.code {
+            KeyCode::Enter if self.inbox.current().and_then(inbox::Row::report).is_some() => {
+                self.inbox.confirm = None;
+                self.inbox.report_open = true;
+                self.inbox.scroll = 0;
+            }
             KeyCode::Up | KeyCode::Char('k') => self.inbox.step(-1),
             KeyCode::Down | KeyCode::Char('j') => self.inbox.step(1),
             KeyCode::PageUp => self.inbox.scroll = self.inbox.scroll.saturating_sub(3),
@@ -212,6 +297,7 @@ impl State {
         self.prefix = false;
         if page == Page::Compose
             && let Some(s) = self.active()
+            && s.prompt.is_none()
         {
             match s.book.editor_mut().insert(text) {
                 Ok(()) => s.persist(),
@@ -233,6 +319,7 @@ impl State {
                 .into(),
             );
             s.inbox.confirm = None;
+            s.prompt = None;
         }
     }
 
@@ -246,7 +333,6 @@ impl State {
     }
 
     pub(super) fn add_agents(&self, rows: &mut Vec<crate::tree::Row>) {
-        use crate::status::Agent;
         use crate::tree::{Row, Target};
         if self.sessions.is_empty() {
             return;
@@ -259,23 +345,16 @@ impl State {
                 if let Some(addr) = &t.terminal {
                     terminals.insert(addr);
                 }
-                if !r.needs_you() {
-                    continue;
-                }
-                let status = match t.state {
-                    TaskState::Blocked { .. } => "blocked",
-                    TaskState::Unknown { .. } => "unknown",
-                    _ => "unread",
-                };
+                let Some((state, status)) = r.agent() else { continue };
                 managed.push(Row {
                     target: Some(Target::Managed {
                         project: s.id,
                         task: t.id,
                     }),
-                    state: Some(if t.unread { Agent::Done } else { Agent::Blocked }),
-                    summary: format!("T{} {status}", t.id.0),
+                    state: Some(state),
+                    summary: format!("R{} T{} {status}", r.request.id.0, t.id.0),
                     workspace: format!("P{}", s.id.0),
-                    agent: "Fake".into(),
+                    agent: t.provider.map_or_else(|| "Fake".into(), |p| format!("{p:?}")),
                     ..Row::default()
                 });
             }
@@ -459,19 +538,25 @@ impl App {
             }
             if let Some(s) = self.managed.active() {
                 s.inbox.confirm = None;
+                s.prompt = None;
             }
             return;
         }
         if self.keymap.prefix.matches(&k)
             && k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            && !matches!(k.code, KeyCode::Char('s' | 'r' | 'e' | 'p' | 'n'))
+            && !matches!(k.code, KeyCode::Char('s' | 'r' | 'e' | 'p' | 'n' | 'y'))
         {
             self.managed.prefix = true;
             return;
         }
         if k.code == KeyCode::Esc {
             if let Some(s) = self.managed.active() {
-                if s.inbox.confirm.take().is_some() {
+                if s.prompt.take().is_some() || s.inbox.confirm.take().is_some() {
+                    return;
+                }
+                if matches!(page, Page::Inbox { .. }) && s.inbox.report_open {
+                    s.inbox.report_open = false;
+                    s.inbox.scroll = 0;
                     return;
                 }
                 if page == (Page::Inbox { back: true }) {
@@ -513,6 +598,7 @@ impl App {
                 let Some(s) = self.managed.active() else { return };
                 if k.code == KeyCode::Tab && k.modifiers.is_empty() {
                     s.inbox.confirm = None;
+                    s.prompt = None;
                     self.mode = Mode::Managed(match page {
                         Page::Compose => Page::Inbox { back: true },
                         Page::Inbox { .. } => Page::Compose,
@@ -522,7 +608,7 @@ impl App {
                         s.notice = e.into();
                     }
                 } else {
-                    s.inbox_key(k);
+                    s.inbox_key(k, self.screen);
                 }
             }
             Entry::Error(_) if k.code == KeyCode::Enter => self.discover(None),
@@ -536,8 +622,12 @@ mod tests {
     use super::*;
     use corgi_tasks::RequestId;
 
-    #[tokio::test]
-    async fn pending_write_reply_and_detach_keep_the_latest_revision() {
+    fn fixture() -> (
+        State,
+        tokio::sync::mpsc::UnboundedReceiver<Msg>,
+        Arc<Lease>,
+        std::path::PathBuf,
+    ) {
         let dir = std::env::temp_dir().join(format!(
             "corgi-receipt-{}-{:?}",
             std::process::id(),
@@ -546,7 +636,7 @@ mod tests {
         let lease = Arc::new(Lease::acquire(&dir, "test", None).unwrap());
         let snap = inbox::fixture();
         let id = snap.project.id;
-        let (out, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (out, rx) = tokio::sync::mpsc::unbounded_channel();
         let remote = Remote {
             core: "test".into(),
             client: None,
@@ -564,6 +654,7 @@ mod tests {
             writer,
             wake,
             book: lease.load(id).unwrap(),
+            prompt: None,
             inbox: Inbox::default(),
             sending: false,
             controlling: false,
@@ -574,6 +665,58 @@ mod tests {
         };
         session.inbox.apply(snap);
         state.sessions.insert(id, session);
+        (state, rx, lease, dir)
+    }
+
+    #[tokio::test]
+    async fn every_real_destination_needs_confirmation_and_retries_the_saved_route() {
+        let (mut state, _rx, lease, dir) = fixture();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let providers = [('1', Provider::Codex), ('2', Provider::Claude), ('3', Provider::Pi)];
+        for (w, worker) in providers {
+            for (l, lead) in [('0', None)].into_iter().chain(providers.map(|(k, p)| (k, Some(p)))) {
+                let s = state.active().unwrap();
+                s.compose(key(KeyCode::F(4))).unwrap();
+                s.compose(key(KeyCode::Char(w))).unwrap();
+                s.compose(key(KeyCode::Char(l))).unwrap();
+                s.compose(key(KeyCode::Char('雪'))).unwrap();
+                s.compose(ctrl('s')).unwrap();
+                assert!(s.book.pending.is_none());
+                state.paste(Page::Compose, "hidden");
+                let s = state.active().unwrap();
+                s.compose(ctrl('y')).unwrap();
+                let n = s.book.ready().unwrap();
+                let sent = s.book.submit(s.id, n).unwrap();
+                assert!(matches!(&sent, Command::Dispatch { dispatch, text, .. }
+                    if *dispatch == Dispatch {lead, worker} && text == "雪"));
+                assert!(s.book.draft.dispatch.is_none());
+                s.reply(Some(n), Err("timeout".into()));
+                s.compose(ctrl('r')).unwrap();
+                assert!(s.retry.is_some());
+                s.compose(ctrl('y')).unwrap();
+                assert!(s.retry.is_none());
+                assert_eq!(s.book.submit(s.id, n), Some(sent));
+                assert!(s.book.saved(n));
+                s.book.recall(true);
+                assert_eq!(s.book.editor().dispatch, Some(Dispatch { lead, worker }));
+                s.book.recall(false);
+            }
+        }
+        let s = state.active().unwrap();
+        let (id, revision) = (s.id, s.book.revision);
+        state.flush().await.unwrap();
+        assert!(matches!(
+            lease.load(id).unwrap().submit(id, revision),
+            Some(Command::Dispatch { .. })
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn pending_write_reply_and_detach_keep_the_latest_revision() {
+        let (mut state, mut rx, lease, dir) = fixture();
+        let id = state.active().unwrap().id;
         let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
         state.paste(Page::Compose, "one");
         let s = state.active().unwrap();

@@ -57,8 +57,8 @@ fn workspace_section(branch: bool) -> Section {
             ('P', "new project with a lead agent…", "dialog new-project"),
             ('$', "rename workspace…", "rename-workspace"),
             ('X', "close workspace", "kill-workspace"),
-            ('i', "managed draft (local fake)…", "project-compose"),
-            ('I', "project inbox (local fake)…", "project-inbox"),
+            ('i', "managed draft (fake by default)…", "project-compose"),
+            ('I', "managed project inbox…", "project-inbox"),
         ],
     );
     if branch {

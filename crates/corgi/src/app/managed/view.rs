@@ -1,9 +1,10 @@
 //! The managed overlay uses the whole window, including on narrow terminals.
 //! Detail scrolling and the editor viewport are independent of the selected row.
 
-use super::{Entry, Page, Session, State, draft::Editor, inbox::Inbox};
+use super::{Entry, Page, Prompt, Session, State, draft::Editor, inbox::Inbox};
 use crate::{theme::Theme, ui};
-use corgi_tasks::{Command, TaskState};
+use corgi_tasks::{Command, Dispatch, Route, TaskState};
+use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -12,6 +13,43 @@ use unicode_width::UnicodeWidthChar;
 
 pub(super) fn fits(screen: Rect) -> bool {
     screen.width >= 26 && screen.height >= 11
+}
+
+pub(super) fn destination(d: Dispatch) -> String {
+    match d.lead {
+        Some(lead) => format!("{lead:?} → {:?}", d.worker),
+        None => format!("Direct → {:?}", d.worker),
+    }
+}
+
+fn unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Keep line breaks and tabs when explicitly copying a report. Raw escape
+/// sequences and bidirectional overrides must never reach the terminal.
+pub(super) fn safe_text(text: &str) -> String {
+    text.replace(|c| unsafe_char(c) && !matches!(c, '\n' | '\t'), "�")
+}
+
+pub(super) fn report_key(inbox: &mut Inbox, screen: Rect, key: KeyCode) {
+    let Some(text) = inbox.current().and_then(super::inbox::Row::report) else {
+        return;
+    };
+    let outer = ui::centered(screen, 92, 27);
+    let page = (outer.height - 6) as usize;
+    let last = wrap(text, outer.width - 2, None).0.len().saturating_sub(page);
+    let at = inbox.scroll.min(last);
+    inbox.scroll = match key {
+        KeyCode::Home => 0,
+        KeyCode::End => last,
+        KeyCode::Up | KeyCode::Char('k') => at.saturating_sub(1),
+        KeyCode::Down | KeyCode::Char('j') => (at + 1).min(last),
+        KeyCode::PageUp => at.saturating_sub(page),
+        KeyCode::PageDown => (at + page).min(last),
+        _ => at,
+    };
 }
 
 struct Panel<'a> {
@@ -23,6 +61,13 @@ struct Panel<'a> {
 impl Panel<'_> {
     fn line(&mut self, y: u16, text: &str, style: Style) {
         if y < self.area.height {
+            let cleaned;
+            let text = if text.contains(unsafe_char) {
+                cleaned = text.replace(unsafe_char, "�");
+                &cleaned
+            } else {
+                text
+            };
             self.buf
                 .set_stringn(self.area.x, self.area.y + y, text, self.area.width as usize, style);
         }
@@ -60,7 +105,52 @@ impl Panel<'_> {
         self.area.contains(pos).then_some(pos)
     }
 
+    fn prompt(&mut self, s: &Session, prompt: Prompt) {
+        let h = self.area.height;
+        match prompt {
+            Prompt::Worker | Prompt::Lead(_) => {
+                let (title, zero) = if let Prompt::Lead(worker) = prompt {
+                    (format!("Lead for {worker:?} worker"), "0 Direct · no lead")
+                } else {
+                    ("Choose worker".into(), "0 Local fake")
+                };
+                self.line(0, &title, self.hint());
+                for (i, label) in [zero, "1 Codex", "2 Claude", "3 Pi"].iter().enumerate() {
+                    self.line(1 + i as u16, label, self.normal());
+                }
+                self.line(5, "Real · trusted text only", self.hint());
+                self.line(6, "No files, tools, writes", self.hint());
+                self.line(h - 1, "0–3 choose · Esc back", self.hint());
+            }
+            Prompt::Send | Prompt::Retry => {
+                let (title, draft) = if matches!(prompt, Prompt::Retry) {
+                    let Some(p) = &s.book.pending else { return };
+                    (format!("Retry #{}?", p.revision), &p.draft)
+                } else {
+                    ("Send to real providers?".into(), s.book.editor())
+                };
+                let Some(d) = draft.dispatch else { return };
+                self.line(0, &title, self.hint());
+                self.line(1, &destination(d), self.selected());
+                self.line(2, "Trusted text only", self.hint());
+                self.line(3, "No files, tools, writes", self.hint());
+                let scope = if d.lead.is_some() {
+                    "Lead → 0–4 worker tasks"
+                } else {
+                    "One worker task"
+                };
+                self.line(4, scope, self.normal());
+                self.message(5, &draft.text, h - 6);
+                self.line(h - 1, "^Y confirm · Esc back", self.hint());
+            }
+        }
+    }
+
     fn compose(&mut self, s: &Session) -> Option<Position> {
+        if let Some(prompt) = s.prompt {
+            self.prompt(s, prompt);
+            return None;
+        }
         let e = s.book.editor();
         let h = self.area.height;
         let compact = self.area.width < 62;
@@ -70,19 +160,26 @@ impl Panel<'_> {
         } else {
             "Draft"
         };
-        self.line(
-            0,
-            &format!("{heading} · F2 {:?} · F3 {:?}", e.route(), e.fake),
-            self.hint(),
-        );
         let mut top = 1;
+        if let Some(d) = e.dispatch {
+            self.line(0, &format!("Real · {}", destination(d)), self.hint());
+            self.line(1, &format!("{heading} · text only · F4 destination"), self.hint());
+            top += 1;
+        } else {
+            self.line(
+                0,
+                &format!(
+                    "{heading} · F2 {:?} · F3 {:?} · Fake · F4 destination",
+                    e.route(),
+                    e.fake
+                ),
+                self.hint(),
+            );
+        }
         if let Some(p) = &s.book.pending {
             let state = if p.rejected.is_some() { "Rejected" } else { "Pending" };
-            self.line(
-                top,
-                &format!("{state} #{} · {}", p.revision, crate::toast::clean(&p.draft.text)),
-                self.normal(),
-            );
+            let target = p.draft.dispatch.map_or_else(|| "Fake".into(), destination);
+            self.line(top, &format!("{state} #{} · {target}", p.revision), self.normal());
             top += 1;
         }
         let needs = s.inbox.rows().filter(|r| r.needs_you()).count();
@@ -92,7 +189,7 @@ impl Panel<'_> {
             self.hint(),
         );
         if compact {
-            self.line(h - 3, "Enter newline · ^S submit", self.hint());
+            self.line(h - 3, "^S submit · F4 route", self.hint());
             self.line(h - 2, "^P/^N history · ^R retry", self.hint());
             self.line(h - 1, "^E edit / discard edits", self.hint());
         } else {
@@ -111,6 +208,29 @@ impl Panel<'_> {
             self.line(h - 1, "Tab draft · Esc back", self.hint());
             return;
         };
+        if inbox.report_open
+            && let Some(text) = selected.report()
+        {
+            let lines = wrap(text, self.area.width, None).0;
+            let page = (h - 3) as usize;
+            let start = inbox.scroll.min(lines.len().saturating_sub(page));
+            self.line(
+                0,
+                &format!("{}/{} · {}", start + 1, lines.len(), selected.label()),
+                self.hint(),
+            );
+            for (i, line) in lines.iter().skip(start).take(page).enumerate() {
+                self.line(1 + i as u16, line, self.normal());
+            }
+            self.line(h - 2, "↑↓ PgUp/Dn Home End", self.hint());
+            let mark = if selected.command('r').is_some() {
+                " · r read"
+            } else {
+                ""
+            };
+            self.line(h - 1, &format!("c copy all{mark} · Esc"), self.hint());
+            return;
+        }
         let room = ((h - footer) / 3).max(1) as usize;
         let at = inbox.rows().position(|r| Some(r.id()) == inbox.selected).unwrap_or(0);
         let start = (at + 1).saturating_sub(room);
@@ -123,14 +243,30 @@ impl Panel<'_> {
             y += 1;
         }
         let mut detail = selected.label();
-        detail.push_str(&format!(" · Fake {:?} ", selected.request.route));
         if let Some(t) = selected.task {
-            detail.push_str(&format!("{:?}", t.fake));
+            if t.provider.is_some() {
+                let role = if t.parent.is_none() && selected.request.route == Route::Lead {
+                    "Lead"
+                } else {
+                    "Worker"
+                };
+                detail.push_str(&format!(
+                    " · {role} · text only · R{} {:?}",
+                    selected.request.id.0, selected.request.state
+                ));
+            } else {
+                detail.push_str(&format!(" · Fake {:?} {:?}", selected.request.route, t.fake));
+            }
             if let Some(a) = t.attempt {
                 detail.push_str(&format!(" · A{}", a.0));
             }
+            if let Some(addr) = &t.terminal {
+                detail.push_str(&format!(" · hc {addr}"));
+            }
         }
-        if let Some(s) = &inbox.snapshot {
+        if selected.task.is_some_and(|t| t.provider.is_none())
+            && let Some(s) = &inbox.snapshot
+        {
             detail.push_str(&format!("\nRepo  {}", s.project.root));
         }
         if let Some(t) = selected.task {
@@ -158,7 +294,7 @@ impl Panel<'_> {
             ('a', "a approve"),
             ('l', "l release"),
             ('r', "r read"),
-            ('x', "x cancel"),
+            ('x', if narrow { "x cancel" } else { "x cancel request" }),
         ]
         .into_iter()
         .filter_map(|(key, label)| selected.command(key).map(|_| label))
@@ -166,7 +302,10 @@ impl Panel<'_> {
         .join(" · ");
         let prompt = match &inbox.confirm {
             Some(Command::Approve { attempt }) => format!("Approve A{}? y yes · Esc no", attempt.0),
-            Some(Command::Cancel { request }) => format!("Cancel R{}? y yes · Esc no", request.0),
+            Some(Command::Cancel { request }) => format!("Cancel all R{}? y / Esc", request.0),
+            _ if selected.report().is_some() && narrow => format!("↵ view {actions}"),
+            _ if selected.report().is_some() && actions.is_empty() => "Enter report".into(),
+            _ if selected.report().is_some() => format!("Enter report · {actions}"),
             _ => actions,
         };
         self.line(h - footer, &prompt, self.hint());
@@ -192,6 +331,7 @@ fn wrap(text: &str, width: u16, cursor: Option<usize>) -> (Vec<String>, (u16, us
         let w = match c {
             '\t' => 2,
             '\n' => 0,
+            _ if unsafe_char(c) => 1,
             _ => c.width().unwrap_or(1) as u16,
         };
         if x + w > width {
@@ -209,7 +349,7 @@ fn wrap(text: &str, width: u16, cursor: Option<usize>) -> (Vec<String>, (u16, us
             if c == '\t' {
                 line.push_str("  ");
             } else {
-                line.push(if c.is_control() { '�' } else { c });
+                line.push(if unsafe_char(c) { '�' } else { c });
             }
             x += w;
         }
@@ -233,7 +373,7 @@ impl State {
             Page::Compose => "Composer",
             Page::Inbox { .. } => "Inbox",
         };
-        let mut title = format!(" {title} · local fake only ");
+        let mut title = format!(" {title} · local ");
         if let Entry::Open(id) = self.entry
             && let Some(lease) = &self.lease
         {
@@ -250,7 +390,7 @@ impl State {
             .border_type(t.border_type())
             .border_style(Style::new().fg(t.prefix))
             .style(Style::new().bg(t.surface).fg(t.fg))
-            .title(title);
+            .title(title.replace(unsafe_char, "�"));
         let area = block.inner(outer);
         Clear.render(outer, buf);
         block.render(outer, buf);
@@ -273,7 +413,7 @@ impl State {
                     p.normal(),
                 );
                 p.message(2, &list.root, 2);
-                p.line(4, "n create local fake project", p.hint());
+                p.line(4, "n create local fake project · F4 to opt in per draft", p.hint());
                 let room = area.height as usize - 7;
                 let start = (list.at + 1).saturating_sub(room);
                 for (i, item) in list.projects.iter().enumerate().skip(start).take(room) {
@@ -322,6 +462,76 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sibling_outcomes_keep_full_report_and_cancel_targets_entire_request() {
+        use corgi_tasks::{AttemptId, Provider, RequestId, TaskId};
+        let mut snap = super::super::inbox::fixture();
+        let req = &mut snap.requests[0];
+        req.route = Route::Lead;
+        let lead = &mut req.tasks[0];
+        lead.provider = Some(Provider::Codex);
+        lead.state = TaskState::Succeeded;
+        lead.report = Some("plan".into());
+        lead.unread = true;
+        for n in 1..=4 {
+            let mut child = req.tasks[0].clone();
+            child.id = TaskId(12 + n);
+            child.parent = Some(TaskId(12));
+            child.provider = Some(Provider::Pi);
+            child.attempt = Some(AttemptId(9 + n));
+            child.terminal = Some(format!("t{n}"));
+            child.state = TaskState::Running;
+            child.report = None;
+            child.unread = false;
+            req.tasks.push(child);
+        }
+        let failed = &mut req.tasks[1];
+        failed.state = TaskState::Failed;
+        failed.unread = true;
+        failed.report = Some(format!("\x1b]52;c;abc\x07\u{202e}\n{}last line", "雪\n".repeat(900)));
+        let mut inbox = Inbox::default();
+        inbox.apply(snap.clone());
+        assert_eq!(inbox.rows().count(), 5);
+        inbox.next_attention();
+        let area = Rect::new(0, 0, 90, 24);
+        let theme = crate::theme::builtin("terminal").unwrap();
+        let draw = |inbox: &Inbox| {
+            let mut buf = Buffer::empty(area);
+            Panel {
+                buf: &mut buf,
+                area,
+                theme: &theme,
+            }
+            .inbox(inbox);
+            buf.content.iter().map(|cell| cell.symbol()).collect::<String>()
+        };
+        let text = draw(&inbox);
+        for label in [
+            "T12 Succeeded · Codex",
+            "↳ T12 · T13 Failed · Pi · unread",
+            "T16 Running",
+            "hc t1",
+        ] {
+            assert!(text.contains(label), "{label}");
+        }
+        assert!(!text.contains(unsafe_char));
+        let report = safe_text(inbox.current().unwrap().report().unwrap());
+        assert!(report.ends_with("last line"));
+        assert!(!report.contains(['\x1b', '\x07', '\u{202e}']));
+        inbox.report_open = true;
+        let screen = Rect::new(0, 0, 92, 27);
+        report_key(&mut inbox, screen, KeyCode::End);
+        snap.requests[0].tasks[2].state = TaskState::Cancelled;
+        inbox.apply(snap);
+        assert!(inbox.report_open && draw(&inbox).contains("last line"));
+        assert_eq!(inbox.action('r'), Some(Command::MarkRead { attempt: AttemptId(10) }));
+        inbox.step(1);
+        assert!(!inbox.report_open);
+        assert!(inbox.action('x').is_none());
+        assert!(draw(&inbox).contains("Cancel all R2?"));
+        assert_eq!(inbox.action('y'), Some(Command::Cancel { request: RequestId(2) }));
+    }
 
     #[test]
     fn narrow_and_wide_dialogs_keep_cursor_and_action_visible() {

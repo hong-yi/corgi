@@ -19,6 +19,7 @@ mod unix {
     use serde_json::{Value, json};
     use std::ffi::OsString;
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process;
     use std::time::Duration;
@@ -122,6 +123,7 @@ mod unix {
                                 attempt: AttemptId(id),
                                 route,
                                 fake,
+                                job: None,
                                 root: fs::read_to_string(self.path.with_extension("root"))?,
                             },
                             state: TaskState::Queued,
@@ -205,6 +207,7 @@ mod unix {
                 Observation::Blocked { reason, action } => row.state = TaskState::Blocked { reason, action },
                 Observation::Cancelled => row.state = TaskState::Cancelled,
                 Observation::Succeeded { .. } => row.state = TaskState::Succeeded,
+                Observation::Planned { .. } | Observation::Completed { .. } => bail!("unexpected provider result"),
                 Observation::Failed { .. } => row.state = TaskState::Failed,
                 Observation::Unknown { reason } => row.state = TaskState::Unknown { reason },
             }
@@ -213,7 +216,7 @@ mod unix {
     }
 
     struct Core {
-        dir: PathBuf,
+        dir: tempfile::TempDir,
         hc: PathBuf,
         env: Vec<(OsString, OsString)>,
     }
@@ -225,29 +228,27 @@ mod unix {
                 eprintln!("skipping: hc not installed");
                 return Ok(None);
             }
-            let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("h/ic");
-            assert!(dir.join("s/herdr-core/hic/hic.holder.xxxxxxxx.sock").as_os_str().len() < 104);
-            if dir.exists() {
-                fs::remove_dir_all(&dir)?
-            }
-            fs::create_dir_all(&dir)?;
+            let scratch = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir_in("/tmp")?;
+            let dir = scratch.path();
             let env = vec![
                 ("HC_SESSION".into(), "hic".into()),
                 ("XDG_RUNTIME_DIR".into(), dir.join("r").into()),
                 ("XDG_CONFIG_HOME".into(), dir.join("c").into()),
                 ("XDG_STATE_HOME".into(), dir.join("s").into()),
-                ("HOME".into(), dir.clone().into()),
+                ("HOME".into(), dir.into()),
                 ("SHELL".into(), "/bin/sh".into()),
                 ("PATH".into(), std::env::var_os("PATH").unwrap()),
             ];
-            Ok(Some(Self { dir, hc, env }))
+            Ok(Some(Self { dir: scratch, hc, env }))
         }
 
         fn transport(&self) -> Transport {
             Transport::Spawn {
                 program: self.hc.clone(),
                 args: vec!["connect".into()],
-                cwd: Some(self.dir.clone()),
+                cwd: Some(self.dir.path().into()),
                 env: self.env.clone(),
             }
         }
@@ -325,8 +326,8 @@ mod unix {
         let session = core.transport();
         let client = Client::connect(&session).await?;
         let id = client.hello().core.id.clone();
-        let socket = Transport::Socket(core.dir.join("r/herdr-core/hic.sock"));
-        let state = core.dir.join("state");
+        let socket = Transport::Socket(core.dir.path().join("r/herdr-core/hic.sock"));
+        let state = core.dir.path().join("state");
         let db = state.join("tasks").join(&id).join("tasks.db");
         let (left, right) = tokio::join!(
             call(&session, &state, Command::Health),
@@ -339,7 +340,7 @@ mod unix {
         assert_eq!(left?, expected);
         assert_eq!(right?, expected);
         assert_eq!(terminals(&client).await?.len(), 1);
-        let alias = core.dir.join("alias");
+        let alias = core.dir.path().join("alias");
         std::os::unix::fs::symlink(&core.dir, &alias)?;
         let create = Command::Create {
             name: "demo".into(),
@@ -349,7 +350,7 @@ mod unix {
         let Reply::Project(project) = call(&socket, &state, create).await? else {
             bail!("failed create")
         };
-        assert_eq!(Path::new(&project.root), core.dir.canonicalize()?);
+        assert_eq!(Path::new(&project.root), core.dir.path().canonicalize()?);
 
         call(&socket, &state, submit(1, Fake::Hold)).await?;
         stopped(&client).await?;
@@ -377,7 +378,7 @@ mod unix {
             && t.parent.is_none()
             && t.extra["notify"] == false
             && t.extra["die_with_parent"] == false));
-        assert!(!core.dir.join("should-not-exist").exists());
+        assert!(!core.dir.path().join("should-not-exist").exists());
 
         assert!(call(&socket, &state, submit(6, Fake::Complete)).await.is_err());
         stopped(&client).await?;

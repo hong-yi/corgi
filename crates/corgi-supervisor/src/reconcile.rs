@@ -1,6 +1,7 @@
 //! Decide which observations and controls one core snapshot permits.
 //! An address or a zero exit alone is never a completion receipt.
 
+use crate::provider;
 use crate::runner::{Evidence, Outcome, gate, labels};
 use corgi_tasks::{ActiveAttempt, Control, Fake, Observation, TaskState};
 use hc_proto::Terminal;
@@ -32,6 +33,7 @@ pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evid
     let launch = &active.launch;
     let address = &term.address;
     if &evidence.manifest.launch != launch
+        || launch.job.is_some() && launch.fake != Fake::Complete
         || !local_terminal_id(address)
         || active.terminal.as_ref().is_some_and(|t| t != address)
         || term.argv != evidence.manifest.argv
@@ -99,11 +101,30 @@ pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evid
     {
         return unknown("Runner termination unconfirmed");
     }
-    if cancel {
+    let clean = term.reason.as_deref() == Some("exited") && term.exit_code == Some(0) && term.signal.is_none();
+    if launch.job.is_some() {
+        // A dead runner alone says nothing about its provider's process
+        // group. Only a settled receipt can release a reservation, even
+        // when cancellation raced completion or a supervisor restart.
+        let Some(Outcome::Provider(observation)) = evidence.outcome.as_ref().map(|m| &m.value) else {
+            return unknown("Missing provider receipt");
+        };
+        if !clean || matches!(observation, Observation::Unknown { .. }) {
+            return unknown("Provider termination unconfirmed. Inspect this attempt.");
+        }
+        let settled = provider::settled(launch.route, observation);
+        if cancel && (settled || (*observation == Observation::Cancelled && delivered == active.control)) {
+            result.observations.push(Observation::Cancelled);
+        } else if cancel || *observation == Observation::Cancelled {
+            return unknown("Conflicting provider cancellation evidence");
+        } else if settled {
+            result.observations.push(observation.clone());
+        } else {
+            result.observations.push(provider::invalid());
+        }
+    } else if cancel {
         result.observations.push(Observation::Cancelled);
-    } else if term.reason.as_deref() == Some("exited")
-        && term.exit_code == Some(0)
-        && term.signal.is_none()
+    } else if clean
         && evidence.outcome.as_ref().is_some_and(|m| m.value == Outcome::Complete)
         && active.control == gate(launch.fake)
         && delivered == active.control
@@ -121,7 +142,7 @@ pub(crate) fn decide(active: &ActiveAttempt, terms: &[Terminal], evidence: &Evid
 mod tests {
     use super::*;
     use crate::runner::{Handshake, Manifest, Message};
-    use corgi_tasks::{AttemptId, Launch, ProjectId, RequestId, Route, TaskId};
+    use corgi_tasks::{AttemptId, Job, Launch, ProjectId, Provider, RequestId, Route, TaskId};
 
     fn fixture(address: &str) -> (ActiveAttempt, Terminal, Evidence) {
         let launch = Launch {
@@ -132,6 +153,7 @@ mod tests {
             root: "/project".into(),
             fake: Fake::Complete,
             route: Route::Direct,
+            job: None,
         };
         let runner = Handshake {
             token: "secret".into(),
@@ -174,6 +196,102 @@ mod tests {
     fn ambiguous(d: Decision) {
         assert_eq!(d.control, None);
         assert!(matches!(&d.observations[..], [Observation::Unknown { .. }]), "{d:?}");
+    }
+
+    fn worker() -> (ActiveAttempt, Terminal, Evidence) {
+        let (mut active, mut term, mut evidence) = fixture("t2");
+        active.launch.job = Some(Job {
+            provider: Provider::Pi,
+            text: "private".into(),
+        });
+        term.labels = serde_json::from_value(labels(&active.launch)).unwrap();
+        evidence.manifest.launch = active.launch.clone();
+        evidence.outcome.as_mut().unwrap().value = Outcome::Provider(Observation::Completed {
+            session: "session".into(),
+            report: "done".into(),
+        });
+        (active, term, evidence)
+    }
+
+    #[test]
+    fn private_manifest_round_trips_escaped_limits_without_exposing_input_to_core() {
+        use crate::runner::prepare;
+        use corgi_tasks::MAX_TEXT_BYTES;
+        use std::os::unix::fs::PermissionsExt;
+
+        let (active, _, _) = worker();
+        let mut launch = active.launch;
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("attempt");
+        launch.root = format!("/{}", "\x01".repeat(MAX_TEXT_BYTES - 1));
+        launch.job.as_mut().unwrap().text = format!("jobdata{}", "\\".repeat(MAX_TEXT_BYTES - 7));
+        let (argv, params) = prepare(&dir, &launch).unwrap();
+        assert_eq!(argv[1], "task-provider-runner");
+        assert_eq!(params["labels"]["corgi.provider"], "pi");
+        assert_eq!(params["labels"]["corgi.role"], "worker");
+        assert!(!serde_json::json!([argv, params]).to_string().contains("jobdata"));
+        assert_eq!(
+            dir.join("launch").metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(Evidence::read(&dir).unwrap().manifest.launch == launch);
+        assert!(prepare(&dir, &launch).is_err());
+        launch.job.as_mut().unwrap().text.push('!');
+        assert!(prepare(&base.path().join("oversized"), &launch).is_err());
+    }
+
+    #[test]
+    fn recovery_requires_the_exact_job_and_revalidates_the_private_result() {
+        let (active, term, mut e) = worker();
+        let check = |e: &Evidence| decide(&active, std::slice::from_ref(&term), e, false);
+        assert!(matches!(
+            check(&e).observations.as_slice(),
+            [Observation::Running { .. }, Observation::Completed { session, report }] if session == "session" && report == "done"
+        ));
+        e.outcome.as_mut().unwrap().value = Outcome::Provider(Observation::Planned {
+            session: "session".into(),
+            report: "bad".into(),
+            tasks: vec!["nested".into()],
+        });
+        assert!(matches!(
+            check(&e).observations.as_slice(),
+            [_, Observation::Failed { .. }]
+        ));
+        e.outcome.as_mut().unwrap().value = Outcome::Complete;
+        ambiguous(check(&e));
+        e.outcome.as_mut().unwrap().value = Outcome::Provider(Observation::Failed { report: "error".into() });
+        e.manifest.launch.job.as_mut().unwrap().text.push('!');
+        ambiguous(check(&e));
+    }
+
+    #[test]
+    fn cancellation_needs_a_settled_provider_and_clean_runner_exit() {
+        let (mut active, mut term, mut e) = worker();
+        active.state = TaskState::Cancelling;
+        active.control = Some(Control::Cancel);
+        let check = |t: &Terminal, e: &Evidence| decide(&active, std::slice::from_ref(t), e, false);
+        // Completion raced the cancellation before control delivery.
+        assert_eq!(check(&term, &e).observations, [Observation::Cancelled]);
+        let mut receipt = e.outcome.take().unwrap();
+        ambiguous(check(&term, &e));
+        term.state = "live".into();
+        assert_eq!(check(&term, &e).control, Some(Control::Cancel));
+        term.state = "finished".into();
+        receipt.value = Outcome::Provider(Observation::Cancelled);
+        e.outcome = Some(receipt);
+        ambiguous(check(&term, &e));
+        e.control = Some(Message {
+            runner: e.runner.clone().unwrap(),
+            value: Control::Cancel,
+        });
+        assert_eq!(check(&term, &e).observations, [Observation::Cancelled]);
+        term.signal = Some(9);
+        ambiguous(check(&term, &e));
+        term.signal = None;
+        e.outcome.as_mut().unwrap().value = Outcome::Provider(Observation::Unknown {
+            reason: "uncertain".into(),
+        });
+        ambiguous(check(&term, &e));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! that lock while a crashed writer might still have independent runners.
 
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::{FlockOperation, OFlags, flock};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -50,6 +50,7 @@ pub(crate) fn token() -> Result<String> {
 /// Publish only complete, synced records. A runner may claim a handshake
 /// exactly once, even when two copies of its argv are started concurrently.
 pub(crate) fn publish(dir: &Path, name: &str, bytes: &[u8], replace: bool) -> Result<()> {
+    ensure!(bytes.len() <= MAX_RECORD_BYTES, "oversized private record");
     let tmp = dir.join(format!(".{}", token()?));
     let path = dir.join(name);
     let mut file = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
@@ -69,15 +70,28 @@ pub(crate) fn publish(dir: &Path, name: &str, bytes: &[u8], replace: bool) -> Re
     Ok(())
 }
 
+// A launch can include both a MAX_TEXT_BYTES root and a MAX_TEXT_BYTES
+// prompt. JSON can encode one byte as six. Leave room for paths and IDs.
+const MAX_RECORD_BYTES: usize = 2 * 6 * corgi_tasks::MAX_TEXT_BYTES + 65536;
+
 pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    let file = match File::open(path) {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+    {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0,
+        "expected a private user-owned record"
+    );
     let mut data = Vec::new();
-    file.take(65537).read_to_end(&mut data)?;
-    ensure!(data.len() <= 65536, "oversized private record");
+    file.take(MAX_RECORD_BYTES as u64 + 1).read_to_end(&mut data)?;
+    ensure!(data.len() <= MAX_RECORD_BYTES, "oversized private record");
     Ok(Some(data))
 }
 
@@ -152,7 +166,24 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn private_records_reject_links_shared_permissions_and_oversized_data() {
+        let dir = tempfile::tempdir().unwrap();
+        publish(dir.path(), "record", b"ok", false).unwrap();
+        let record = dir.path().join("record");
+        let alias = dir.path().join("alias");
+        symlink(&record, &alias).unwrap();
+        assert!(read(&alias).is_err());
+        assert!(read(dir.path()).is_err());
+        fs::write(&record, vec![0; MAX_RECORD_BYTES + 1]).unwrap();
+        assert!(read(&record).is_err());
+        fs::write(&record, b"ok").unwrap();
+        fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read(&record).is_err());
+    }
 
     #[test]
     fn a_second_core_cannot_take_over_pending_attempts_after_a_crash() {

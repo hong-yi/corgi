@@ -74,7 +74,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Manage local fake projects and jobs. Replies and errors are JSON.
+    /// Manage local projects and jobs. Replies and errors are JSON.
     #[cfg(unix)]
     #[command(subcommand)]
     Task(task::Action),
@@ -84,6 +84,9 @@ enum Command {
     #[cfg(unix)]
     #[command(hide = true)]
     TaskFakeRunner(corgi_supervisor::FakeRunnerArgs),
+    #[cfg(unix)]
+    #[command(hide = true)]
+    TaskProviderRunner(corgi_supervisor::ProviderRunnerArgs),
     /// Check the connection to herdr-core and print what it reports.
     Doctor,
     /// View a specific core terminal (an address such as `t7` or `vps/t7`).
@@ -130,6 +133,7 @@ fn main() -> anyhow::Result<()> {
     match &cli.command {
         Some(Command::TaskSupervisor(args)) => return args.run(corgi_store::SqliteStore::open),
         Some(Command::TaskFakeRunner(args)) => return args.run(),
+        Some(Command::TaskProviderRunner(args)) => return args.run(),
         _ => {}
     }
     if cli.default_config {

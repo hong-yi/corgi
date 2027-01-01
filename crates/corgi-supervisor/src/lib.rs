@@ -1,10 +1,11 @@
-//! Local Unix task intake. Register the two hidden Clap variants in corgi
+//! Local Unix task intake. Register the hidden Clap variants in corgi
 //! and dispatch them before normal application startup (see README.md).
 //! Only an explicit client call discovers or launches the supervisor.
 
 #![cfg(unix)]
 
 mod ipc;
+mod provider;
 mod reconcile;
 mod runner;
 mod scheduler;
@@ -22,7 +23,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-pub use runner::FakeRunnerArgs;
+pub use provider::providers;
+pub use runner::{FakeRunnerArgs, ProviderRunnerArgs};
 
 const RPC: Duration = Duration::from_secs(3);
 

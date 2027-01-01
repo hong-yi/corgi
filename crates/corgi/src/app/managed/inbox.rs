@@ -22,7 +22,7 @@ pub(super) struct Row<'a> {
     pub task: Option<&'a TaskView>,
 }
 
-impl Row<'_> {
+impl<'a> Row<'a> {
     pub fn id(self) -> RowId {
         RowId(self.request.id, self.task.map(|t| t.id))
     }
@@ -32,21 +32,42 @@ impl Row<'_> {
             .is_some_and(|t| t.unread || matches!(t.state, TaskState::Blocked { .. } | TaskState::Unknown { .. }))
     }
 
+    pub fn report(self) -> Option<&'a str> {
+        self.task?.report.as_deref()
+    }
+
+    pub fn agent(self) -> Option<(crate::status::Agent, &'static str)> {
+        use crate::status::Agent;
+        let t = self.task?;
+        Some(match t.state {
+            TaskState::Blocked { .. } => (Agent::Blocked, "blocked"),
+            TaskState::Unknown { .. } => (Agent::Blocked, "unknown"),
+            TaskState::Failed if t.unread => (Agent::Done, "failed · unread"),
+            _ if t.unread => (Agent::Done, "unread"),
+            TaskState::Queued => (Agent::Idle, "queued"),
+            TaskState::Starting => (Agent::Working, "starting"),
+            TaskState::Running => (Agent::Working, "running"),
+            TaskState::Cancelling => (Agent::Working, "cancelling"),
+            _ => return None,
+        })
+    }
+
     pub fn label(self) -> String {
         let r = self.request;
-        let mut label = format!("R{} {:?}", r.id.0, r.state);
-        if let Some(t) = self.task {
-            let state = match t.state {
-                TaskState::Blocked { .. } => "Blocked".into(),
-                TaskState::Unknown { .. } => "Unknown".into(),
-                _ => format!("{:?}", t.state),
-            };
-            label.push_str(&format!(" · T{} {state}", t.id.0));
-            if t.unread {
-                label.push_str(" · unread");
-            }
+        let Some(t) = self.task else {
+            return format!("R{} {:?}", r.id.0, r.state);
+        };
+        let state = match t.state {
+            TaskState::Blocked { .. } => "Blocked".into(),
+            TaskState::Unknown { .. } => "Unknown".into(),
+            _ => format!("{:?}", t.state),
+        };
+        let unread = if t.unread { " · unread" } else { "" };
+        match (t.provider, t.parent) {
+            (Some(p), Some(parent)) => format!("  ↳ T{} · T{} {state} · {p:?}{unread}", parent.0, t.id.0),
+            (Some(p), None) => format!("R{} · T{} {state} · {p:?}{unread}", r.id.0, t.id.0),
+            (None, _) => format!("R{} {:?} · T{} {state}{unread}", r.id.0, r.state, t.id.0),
         }
-        label
     }
 
     pub fn command(self, key: char) -> Option<Command> {
@@ -62,12 +83,15 @@ impl Row<'_> {
         let t = self.task?;
         let attempt = t.attempt?;
         match key {
-            'a' if t.fake == Fake::Approval
+            'a' if t.provider.is_none()
+                && t.fake == Fake::Approval
                 && matches!(&t.state, TaskState::Blocked { action, reason } if !action.is_empty() && !reason.is_empty()) =>
             {
                 Some(Command::Approve { attempt })
             }
-            'l' if t.fake == Fake::Hold && t.state == TaskState::Running => Some(Command::Release { attempt }),
+            'l' if t.provider.is_none() && t.fake == Fake::Hold && t.state == TaskState::Running => {
+                Some(Command::Release { attempt })
+            }
             'r' if t.unread && t.report.is_some() => Some(Command::MarkRead { attempt }),
             _ => None,
         }
@@ -79,6 +103,7 @@ pub(super) struct Inbox {
     pub snapshot: Option<Snapshot>,
     pub selected: Option<RowId>,
     pub scroll: usize,
+    pub report_open: bool,
     pub confirm: Option<Command>,
 }
 
@@ -107,14 +132,21 @@ impl Inbox {
         let before = old
             .as_ref()
             .and_then(|s| s.requests.iter().find(|r| Some(r.id) == self.selected.map(|id| id.0)));
-        if self.selected != id || before != row.map(|r| r.request) {
+        // A sibling finishing invalidates a request-wide confirmation, but must
+        // not move the reader or close the selected attempt's report.
+        let previous = before.and_then(|r| r.tasks.iter().find(|t| Some(t.id) == self.selected.and_then(|id| id.1)));
+        let current = row.and_then(|r| r.task);
+        if self.selected != id || previous.map(|t| (t.attempt, &t.report)) != current.map(|t| (t.attempt, &t.report)) {
             self.select(id);
+        } else if before != row.map(|r| r.request) {
+            self.confirm = None;
         }
     }
 
     pub fn select(&mut self, id: Option<RowId>) {
         self.selected = id;
         self.scroll = 0;
+        self.report_open = false;
         self.confirm = None;
     }
 
@@ -180,6 +212,9 @@ pub(super) fn fixture() -> Snapshot {
             route: Route::Direct,
             tasks: vec![TaskView {
                 id: TaskId(12),
+                provider: None,
+                parent: None,
+                session: None,
                 fake: Fake::Approval,
                 state: TaskState::Blocked {
                     reason: "permission".into(),

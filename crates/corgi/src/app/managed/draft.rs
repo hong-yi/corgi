@@ -1,7 +1,7 @@
 //! The working draft and the immutable revision awaiting a receipt live side by side.
 //! Editing a rejected submission suspends the newer draft until the correction is sent.
 
-use corgi_tasks::{Command, Cursor, Fake, MAX_TEXT_BYTES, ProjectId, Route};
+use corgi_tasks::{Command, Cursor, Dispatch, Fake, MAX_TEXT_BYTES, ProjectId, Route};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,8 @@ pub(super) struct Editor {
     pub at: usize,
     pub direct: bool,
     pub fake: Fake,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch: Option<Dispatch>,
 }
 
 impl Editor {
@@ -58,8 +60,8 @@ impl Editor {
         let next = self.at + self.text[self.at..].chars().next().map_or(0, char::len_utf8);
         let plain = (k.modifiers - KeyModifiers::SHIFT).is_empty();
         match k.code {
-            KeyCode::F(2) => self.direct = !self.direct,
-            KeyCode::F(3) => {
+            KeyCode::F(2) if self.dispatch.is_none() => self.direct = !self.direct,
+            KeyCode::F(3) if self.dispatch.is_none() => {
                 self.fake = match self.fake {
                     Fake::Complete => Fake::Hold,
                     Fake::Hold => Fake::Approval,
@@ -171,13 +173,18 @@ impl Book {
         }
     }
 
-    pub fn queue(&mut self) -> Result<(), &'static str> {
+    pub fn check_queue(&self) -> Result<(), &'static str> {
         if self.pending.is_some() && self.correction.is_none() {
             return Err("Waiting for the previous receipt");
         }
         if self.editor().text.trim().is_empty() {
             return Err("Write a request first");
         }
+        Ok(())
+    }
+
+    pub fn queue(&mut self) -> Result<(), &'static str> {
+        self.check_queue()?;
         self.revision += 1;
         let draft = self.correction.take().unwrap_or_else(|| {
             self.browsing = None;
@@ -201,13 +208,25 @@ impl Book {
     /// Only a write containing this exact pending revision can authorize its first send.
     pub fn submit(&self, project: ProjectId, written: u64) -> Option<Command> {
         let p = self.pending.as_ref().filter(|_| self.ready() == Some(written))?;
-        Some(Command::Submit {
-            project,
-            caller: self.caller.clone(),
-            key: format!("draft-{written}"),
-            text: p.draft.text.clone(),
-            route: p.draft.route(),
-            fake: p.draft.fake,
+        let caller = self.caller.clone();
+        let key = format!("draft-{written}");
+        let text = p.draft.text.clone();
+        Some(match p.draft.dispatch {
+            Some(dispatch) => Command::Dispatch {
+                project,
+                caller,
+                key,
+                text,
+                dispatch,
+            },
+            None => Command::Submit {
+                project,
+                caller,
+                key,
+                text,
+                route: p.draft.route(),
+                fake: p.draft.fake,
+            },
         })
     }
 

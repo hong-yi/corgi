@@ -19,7 +19,7 @@ retry. The client never resends a command automatically.
 
 ## Binary integration
 
-Add these two variants to corgi's Clap subcommand enum on Unix.
+Register the following hidden Clap variants on Unix.
 
 ```rust
 #[cfg(unix)]
@@ -28,6 +28,9 @@ TaskSupervisor(corgi_supervisor::SupervisorArgs),
 #[cfg(unix)]
 #[command(hide = true)]
 TaskFakeRunner(corgi_supervisor::FakeRunnerArgs),
+#[cfg(unix)]
+#[command(hide = true)]
+TaskProviderRunner(corgi_supervisor::ProviderRunnerArgs),
 ```
 
 Dispatch before configuration, logging, a Tokio runtime or the TUI. Supply
@@ -38,13 +41,14 @@ Dispatch before configuration, logging, a Tokio runtime or the TUI. Supply
 match &cli.command {
     Some(Command::TaskSupervisor(args)) => return args.run(open_store),
     Some(Command::TaskFakeRunner(args)) => return args.run(),
+    Some(Command::TaskProviderRunner(args)) => return args.run(),
     _ => {}
 }
 ```
 
-Both handlers are synchronous. Their signatures are
+The handlers are synchronous. The supervisor takes
 `SupervisorArgs::run<S: corgi_tasks::Store + 'static>(&self, open: impl Fn(&std::path::Path) -> anyhow::Result<S>) -> anyhow::Result<()>`
-and `FakeRunnerArgs::run(&self) -> anyhow::Result<()>`. The supervisor opens
+and both runners expose `run(&self) -> anyhow::Result<()>`. The supervisor opens
 `<state-dir>/tasks/<core-id>/tasks.db` under an exclusive lock and serializes
 all store operations on its own thread. The factory receives the file path.
 The store can be thread-local.
@@ -54,6 +58,7 @@ Core starts the current executable directly with these private arguments.
 ```text
 corgi task-supervisor --state-dir <absolute-path> --core-id <32-lowercase-hex>
 corgi task-fake-runner --attempt-dir <absolute-path>
+corgi task-provider-runner --attempt-dir <absolute-path>
 ```
 
 The client selects a local `hc connect` transport or Unix socket and checks
@@ -61,8 +66,21 @@ the core ID against a versioned Health reply before sending a command. The
 supervisor reconnects through the absolute `HC_TERMINAL_SOCKET` supplied by
 core and verifies its core ID, `HC_TERMINAL_ID` and PID. Runner launches use
 `corgi.project`, `corgi.request`, `corgi.task` and `corgi.attempt` labels with
-decimal IDs. The environment carries a fresh `CORGI_FAKE_TOKEN`. The runner
-reads no request text or terminal input.
+decimal IDs. Fake launches keep their original labels and `CORGI_FAKE_TOKEN`.
+They receive no request text. Neither runner reads terminal input.
+
+Only `Command::Dispatch` requests provider work. The independent runner claims
+its private launch with `CORGI_PROVIDER_TOKEN`, probes the selected adapter
+and runs one trusted text turn in scratch space. Core also sees
+`corgi.provider` and `corgi.role` (planner or worker). Progress is limited
+to IDs, role, provider and status. The supervisor validates the receipt
+against the reservation and a clean exit before committing any result.
+Unconfirmed provider teardown holds the reservation even after cancellation.
+See the [adapter limits](../corgi-adapters/README.md) for process group and
+credential assumptions.
+
+`providers()` is synchronous, local version discovery for the explicit
+`task providers` CLI. It makes no inference request and needs no core.
 
 ## Prototype limits
 
@@ -82,5 +100,5 @@ stays unresolved until matching evidence appears. No replay or automatic
 cleanup of history is provided. The trust boundary is the local Unix user.
 
 `cargo test -p corgi-supervisor` includes a self-hosting test executable with
-a scratch core and a file-backed test store. It exercises both hidden entry
-points without depending on the application or SQLite.
+a scratch core and a file-backed test store. It exercises supervisor and fake
+runner recovery without depending on the application or SQLite.

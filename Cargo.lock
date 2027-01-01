@@ -313,6 +313,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "corgi-adapters"
+version = "0.2.14"
+dependencies = [
+ "anyhow",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "corgi-store"
 version = "0.2.14"
 dependencies = [
@@ -329,12 +340,14 @@ version = "0.2.14"
 dependencies = [
  "anyhow",
  "clap",
+ "corgi-adapters",
  "corgi-tasks",
  "getrandom 0.3.4",
  "hc-proto",
  "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

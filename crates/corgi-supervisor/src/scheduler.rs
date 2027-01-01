@@ -6,7 +6,7 @@ use crate::runner::{Evidence, deliver, prepare};
 use crate::state::State;
 use crate::{RPC, connect, now};
 use anyhow::{Result, ensure};
-use corgi_tasks::{AttemptId, Launch, Observation, Store, TaskState};
+use corgi_tasks::{AttemptId, Control, Launch, Observation, Store, TaskState};
 use hc_proto::{Client, Terminal, Transport};
 use serde::Deserialize;
 use serde_json::json;
@@ -34,7 +34,7 @@ async fn launch(state: &State, client: &Client, job: &Launch) -> Observation {
         }
         Err(_) => {
             return Observation::Failed {
-                report: "Could not prepare local fake launch".into(),
+                report: "Could not prepare local task launch".into(),
             };
         }
     };
@@ -42,7 +42,7 @@ async fn launch(state: &State, client: &Client, job: &Launch) -> Observation {
     match timeout(RPC, client.run(&args, params)).await {
         Ok(Ok(term)) => Observation::Launched { terminal: term.address },
         Ok(Err(e)) if matches!(e.kind(), Some("usage" | "invalid_params")) => Observation::Failed {
-            report: "Core rejected fake launch".into(),
+            report: "Core rejected task launch".into(),
         },
         _ => {
             client.close();
@@ -112,9 +112,19 @@ async fn cycle(
             break;
         };
         state.pin()?;
-        let observation = launch(state, client, &job).await;
+        let mut observation = launch(state, client, &job).await;
         if matches!(observation, Observation::Launched { .. }) {
             starting.insert(job.attempt, Instant::now() + Duration::from_secs(3));
+        } else if matches!(observation, Observation::Failed { .. })
+            && store
+                .borrow()
+                .active_attempts()?
+                .iter()
+                .any(|a| a.launch.attempt == job.attempt && a.control == Some(Control::Cancel))
+        {
+            // A proven rejection can race a cancel during the launch RPC.
+            // No runner exists to acknowledge it. Ambiguous launches stay held.
+            observation = Observation::Cancelled;
         }
         store.borrow_mut().observe(job.attempt, observation, now())?;
         count += 1;
