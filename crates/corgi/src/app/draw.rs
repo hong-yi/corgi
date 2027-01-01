@@ -212,7 +212,7 @@ impl App {
             if *id == focus && p.state == State::Live {
                 cursor = c;
             }
-            if p.state == State::Live && p.record.as_ref().is_some_and(crate::nesting::runs_corgi) {
+            if p.state == State::Live && p.record.as_ref().is_some_and(nested_corgi) {
                 // Top row: the nested corgi's own messages sit at the bottom.
                 let line = Rect::new(r.x, r.y, r.width, 1.min(r.height));
                 let msg = format!(" ⚠ {id} is running corgi inside corgi: leave it (C-b C-b d) or quit it ");
@@ -734,6 +734,22 @@ impl App {
     }
 }
 
+fn nested_corgi(t: &hc_proto::Terminal) -> bool {
+    let Some(fg) = &t.foreground else { return false };
+    // Headless runners print progress on the first row. If core only reports
+    // the process name, the launch arguments apply to the original PID alone.
+    let argv = if fg.argv.is_empty() && t.pid == Some(fg.pid) {
+        &t.argv
+    } else {
+        &fg.argv
+    };
+    crate::nesting::runs_corgi(t)
+        && !matches!(
+            argv.get(1).map(String::as_str),
+            Some("task-fake-runner" | "task-provider-runner")
+        )
+}
+
 fn pane_message(p: &Pane, conn: Conn) -> Option<String> {
     match &p.state {
         State::Live => None,
@@ -919,6 +935,43 @@ mod tests {
     use super::*;
     use crate::layout::{Dir, Node};
     use ratatui::buffer::Buffer;
+
+    #[test]
+    fn only_headless_runner_commands_hide_the_nesting_warning() {
+        let mut t = hc_proto::Terminal {
+            pid: Some(7),
+            foreground: Some(hc_proto::Foreground {
+                pid: 7,
+                name: "corgi".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        t.labels.insert("corgi.attempt".into(), "1".into());
+        for command in ["task-fake-runner", "task-provider-runner"] {
+            t.argv = vec![
+                "/bin/corgi".into(),
+                command.into(),
+                "--attempt-dir".into(),
+                "/tmp/test".into(),
+            ];
+            assert!(!nested_corgi(&t));
+            t.foreground.as_mut().unwrap().argv = t.argv.clone();
+            assert!(!nested_corgi(&t));
+            t.foreground.as_mut().unwrap().argv.clear();
+        }
+        // A nested TUI can be in the foreground of a labelled terminal.
+        t.foreground.as_mut().unwrap().pid = 8;
+        assert!(nested_corgi(&t));
+        for args in [
+            vec!["corgi"],
+            vec!["corgi", "attach", "t1"],
+            vec!["corgi", "--session", "task-fake-runner"],
+        ] {
+            t.foreground.as_mut().unwrap().argv = args.into_iter().map(String::from).collect();
+            assert!(nested_corgi(&t));
+        }
+    }
 
     #[test]
     fn pane_box_joins_separators_and_lights_the_focused_side() {

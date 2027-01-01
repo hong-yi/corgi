@@ -165,7 +165,15 @@ impl Panel<'_> {
                 self.line(1, &destination(d), self.selected());
                 if draft.link.is_some() {
                     let Some(text) = handoff_text(&s.inbox, draft) else {
-                        self.line(2, "Source unavailable", self.hint());
+                        self.line(
+                            2,
+                            if s.lookup.is_some() {
+                                "Loading source…"
+                            } else {
+                                "Source unavailable"
+                            },
+                            self.hint(),
+                        );
                         self.line(3, "Esc back", self.hint());
                         return;
                     };
@@ -503,7 +511,13 @@ impl State {
                     .disk_error
                     .as_ref()
                     .map(|e| format!("Draft write failed · {e}"))
-                    .or_else(|| s.retry.as_ref().map(|e| format!("Receipt unknown · ^R retry · {e}")))
+                    .or_else(|| {
+                        s.book
+                            .pending
+                            .as_ref()
+                            .filter(|p| p.uncertain)
+                            .map(|_| "Receipt unknown · ^R retry".into())
+                    })
                     .or_else(|| s.book.rejected().map(|e| format!("Rejected · {e}")))
                     .or_else(|| s.offline.as_ref().map(|e| format!("Offline · {e}")));
                 let style = if error.is_some() {

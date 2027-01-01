@@ -41,6 +41,7 @@ impl<'a> Row<'a> {
         let t = self.task?;
         let attempt = t.attempt?;
         (t.state == TaskState::Succeeded && t.report.is_some()).then_some(Link {
+            request: Some(self.request.id),
             source: t.id,
             attempt,
             verify,
@@ -122,6 +123,25 @@ impl<'a> Row<'a> {
     }
 }
 
+impl Link {
+    // Missing from this page is different from present with a superseded attempt.
+    pub fn report(self, page: &Snapshot) -> anyhow::Result<Option<&str>> {
+        for request in &page.requests {
+            if let Some(task) = request.tasks.iter().find(|t| t.id == self.source) {
+                anyhow::ensure!(
+                    self.request.is_none_or(|id| id == request.id)
+                        && task.attempt == Some(self.attempt)
+                        && task.state == TaskState::Succeeded
+                        && task.report.is_some(),
+                    "handoff source changed"
+                );
+                return Ok(task.report.as_deref());
+            }
+        }
+        Ok(None)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Inbox {
     pub snapshot: Option<Snapshot>,
@@ -129,9 +149,22 @@ pub(super) struct Inbox {
     pub scroll: usize,
     pub report_open: bool,
     pub confirm: Option<Command>,
+    // One approved-context preview, never part of the serialized draft or the row list.
+    pub pinned: Option<(Link, String)>,
 }
 
 impl Inbox {
+    pub fn has_work(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| {
+            s.requests.iter().any(|r| {
+                matches!(
+                    r.state,
+                    RequestState::Queued | RequestState::Planning | RequestState::Dispatched
+                )
+            })
+        })
+    }
+
     pub fn rows(&self) -> impl Iterator<Item = Row<'_>> {
         self.snapshot.iter().flat_map(|s| s.requests.iter()).flat_map(|r| {
             (0..r.tasks.len().max(1)).map(move |i| Row {
@@ -146,15 +179,16 @@ impl Inbox {
     }
 
     pub fn source_report(&self, link: Link) -> Option<&str> {
-        self.rows()
-            .find(|r| {
-                r.link(link.verify)
-                    .is_some_and(|l| l.source == link.source && l.attempt == link.attempt)
-            })?
-            .report()
+        let (pinned, report) = self.pinned.as_ref()?;
+        (*pinned == link).then_some(report)
     }
 
     pub fn apply(&mut self, s: Snapshot) {
+        if let Some((link, report)) = &self.pinned
+            && !link.report(&s).is_ok_and(|r| r.is_none_or(|r| r == report))
+        {
+            self.pinned = None;
+        }
         let old = self.snapshot.replace(s);
         let row = self
             .current()

@@ -41,7 +41,8 @@ impl App {
     /// Whether you're looking at `pane` right now.
     fn looking_at(&self, pane: &str) -> bool {
         let peeking = self.popup.as_ref().is_some_and(|p| p.peek && p.addr == pane);
-        self.host_focus && (peeking || self.sidebar_focus.is_none() && self.window().is_some_and(|w| w.focus == pane))
+        self.viewing_terminals()
+            && (peeking || self.sidebar_focus.is_none() && self.window().is_some_and(|w| w.focus == pane))
     }
 
     /// `workspace:index` of the window `pane` is in (a worker: the pane it works for).
@@ -106,7 +107,7 @@ impl App {
         if self.looking_at(pane) {
             return;
         }
-        tracing::info!(pane, ?kind, title, body, "notification");
+        tracing::info!(pane, ?kind, "notification");
         let cfg = &self.config.notifications;
         if cfg.toasts {
             let toast = Toast {

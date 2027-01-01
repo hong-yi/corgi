@@ -29,6 +29,20 @@ const NOTE_FOR: Duration = Duration::from_secs(3);
 /// How often slow-changing things (git branches) are looked up.
 const TICK: Duration = Duration::from_secs(10);
 
+/// An attached pane is only a view. The supervisor needs the hc record, even
+/// after exit, to reconcile the runner's receipt and release its reservation.
+fn supervisor_owned(t: &Terminal) -> bool {
+    // Labels can change while attached. Keep the original launch as a fallback
+    // for an ambiguous attempt, too. This only vetoes cleanup.
+    t.labels.contains_key("corgi.supervisor")
+        || t.labels.contains_key("corgi.attempt")
+        || matches!(
+            (t.argv.get(1).map(String::as_str), t.argv.get(2).map(String::as_str)),
+            (Some("task-supervisor"), Some("--state-dir"))
+                | (Some("task-fake-runner" | "task-provider-runner"), Some("--attempt-dir"))
+        )
+}
+
 /// How the panes tile (see `App::tiling`).
 pub(super) struct Tiling {
     pub area: Rect,
@@ -331,11 +345,12 @@ pub fn run(opts: Options) -> anyhow::Result<()> {
 }
 
 /// `Ok(true)` when every terminal exited (tmux prints `[exited]`), `Ok(false)` on detach.
-async fn main(opts: Options) -> anyhow::Result<bool> {
+async fn main(mut opts: Options) -> anyhow::Result<bool> {
     // Connect before taking over the screen, so errors print plainly.
     let client = Client::connect(&opts.transport).await?;
-    if let Some(a) = &opts.attach {
-        client.get(a).await?;
+    if let Some(a) = &mut opts.attach {
+        // A name must resolve to the same key as the ownership and exit events.
+        *a = client.get(a).await?.address;
     }
     let myself = crate::nesting::own_terminal(&client).await;
     if let Some(me) = &myself {
@@ -805,7 +820,7 @@ impl App {
                 if before.as_ref().is_some_and(|b| (b.cols, b.rows) != size) {
                     self.resized.insert(addr.clone(), Instant::now());
                 }
-                if self.host_focus && self.window().is_some_and(|w| w.focus == addr) {
+                if self.viewing_terminals() && self.window().is_some_and(|w| w.focus == addr) {
                     self.mark_seen(&addr);
                 }
                 if let Some(t) = self.terminals.get(&addr).cloned() {
@@ -1106,7 +1121,12 @@ impl App {
             .collect()
     }
 
-    /// Attach what's visible, at its size; let go of the rest.
+    /// The managed composer and inbox cover both the focused pane and any popup.
+    fn viewing_terminals(&self) -> bool {
+        self.host_focus && !matches!(self.mode, Mode::Managed(_))
+    }
+
+    /// Attach what's visible, at its size, and let go of the rest.
     fn sync(&mut self) {
         if let Some((ws, _)) = self.active()
             && ws != self.view
@@ -1119,6 +1139,7 @@ impl App {
         self.share_panes();
         let rects = self.rects();
         let focus = self.window().map(|w| w.focus.clone());
+        let viewing = self.viewing_terminals();
         let visible: HashSet<&String> = rects.iter().map(|(id, _)| id).collect();
         // Panes on a machine whose line is down keep what they showed; they attach when it's back.
         let down: HashSet<String> = rects
@@ -1152,10 +1173,7 @@ impl App {
             if p.record.is_none() {
                 p.record = self.terminals.get(id).cloned();
             }
-            let looking = self.host_focus
-                && !matches!(self.mode, Mode::Managed(_))
-                && self.sidebar_focus.is_none()
-                && focus.as_deref() == Some(id);
+            let looking = viewing && self.sidebar_focus.is_none() && focus.as_deref() == Some(id);
             p.focus(looking);
             if self.myself.as_deref() == Some(id.as_str()) {
                 p.state = State::Myself;
@@ -1168,10 +1186,8 @@ impl App {
             }
         }
         self.hold_panes();
-        if self.host_focus
-            && let Some(f) = &focus
-        {
-            self.mark_seen(&f.clone());
+        if viewing && let Some(f) = &focus {
+            self.mark_seen(f);
             if self.sidebar_focus.is_none() {
                 self.toasts.dismiss_pane(f);
             }
@@ -1493,15 +1509,30 @@ impl App {
 
     /// Tidy core: a finished terminal we've closed doesn't need its record.
     fn rm_if_finished(&self, addr: &str) {
-        if self.terminals.get(addr).is_some_and(|t| !t.is_live()) {
-            let (c, a) = (self.client.clone(), addr.to_string());
-            tokio::spawn(async move {
-                let _ = c.call("terminal.rm", json!({"terminal": a})).await;
-            });
+        if let Some(t) = self.terminals.get(addr).filter(|t| !t.is_live()) {
+            self.remove_terminal(t);
         }
     }
 
+    /// Only a popup we started may still be live when we remove it.
+    fn remove_terminal(&self, t: &Terminal) {
+        if supervisor_owned(t) {
+            return;
+        }
+        let (c, addr, live) = (self.client.clone(), t.address.clone(), t.is_live());
+        tokio::spawn(async move {
+            if live {
+                let _ = c.call("terminal.kill", json!({"terminal": addr})).await;
+            }
+            let _ = c.call("terminal.rm", json!({"terminal": addr})).await;
+        });
+    }
+
     fn label(&self, addr: &str, ws: &str, win: &str) {
+        // Workspace labels would cause a closed view to be re-adopted.
+        if self.terminals.get(addr).is_some_and(supervisor_owned) {
+            return;
+        }
         let (c, a) = (self.client.clone(), addr.to_string());
         let labels = json!({model::L_WORKSPACE: ws, model::L_WINDOW: win});
         tokio::spawn(async move {
@@ -1511,7 +1542,17 @@ impl App {
         });
     }
 
-    fn kill(&self, addrs: Vec<String>) {
+    fn kill(&mut self, mut addrs: Vec<String>) {
+        addrs.retain(|addr| {
+            if self.terminals.get(addr).is_some_and(supervisor_owned) {
+                self.close_pane(addr);
+                return false;
+            }
+            true
+        });
+        if addrs.is_empty() {
+            return;
+        }
         let c = self.client.clone();
         tokio::spawn(async move {
             for a in addrs {
@@ -1772,4 +1813,24 @@ fn hostname() -> String {
     let name = crate::usage_sources::hostname();
     let short = name.split('.').next().unwrap_or("").trim().to_string();
     if short.is_empty() { "this machine".into() } else { short }
+}
+
+#[test]
+fn supervisor_terminals_are_protected_even_if_relabelled() {
+    let mut t = Terminal::default();
+    t.labels.insert(model::L_WORKSPACE.into(), "s1".into());
+    assert!(!supervisor_owned(&t));
+    for label in ["corgi.supervisor", "corgi.attempt"] {
+        t.labels.insert(label.into(), "1".into());
+        assert!(supervisor_owned(&t));
+        t.labels.remove(label);
+    }
+    for (command, flag) in [
+        ("task-supervisor", "--state-dir"),
+        ("task-fake-runner", "--attempt-dir"),
+        ("task-provider-runner", "--attempt-dir"),
+    ] {
+        t.argv = vec!["/bin/corgi".into(), command.into(), flag.into(), "/tmp/test".into()];
+        assert!(supervisor_owned(&t));
+    }
 }

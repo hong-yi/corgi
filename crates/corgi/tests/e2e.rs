@@ -137,6 +137,10 @@ impl Corgi {
 
     /// On a terminal of this size (columns, rows).
     fn spawn_sized(core: &Core, dir: &std::path::Path, env: &[(&str, &str)], size: (u16, u16)) -> Corgi {
+        Self::spawn_args(core, dir, env, size, &[])
+    }
+
+    fn spawn_args(core: &Core, dir: &std::path::Path, env: &[(&str, &str)], size: (u16, u16), args: &[&str]) -> Corgi {
         let (mut m, mut s) = (0, 0);
         let mut ws = libc::winsize {
             ws_row: size.1,
@@ -152,7 +156,8 @@ impl Corgi {
         // SAFETY: openpty returned two fresh fds we now own.
         let (master, slave) = unsafe { (OwnedFd::from_raw_fd(m), OwnedFd::from_raw_fd(s)) };
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_corgi"));
-        cmd.current_dir(dir)
+        cmd.args(args)
+            .current_dir(dir)
             .envs(core.env())
             .envs(env.iter().map(|(k, v)| (k.to_string(), v.to_string())))
             .env("SHELL", core.shell())
@@ -3893,6 +3898,147 @@ fn managed_cli_keeps_prompt_errors_private() {
     let invalid = run(&["follow-up", "--stdin", "private-instruction"]);
     assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-instruction"));
     assert!(!task_reply(invalid, 2).to_string().contains("private-instruction"));
+    let invalid = run(&["submit", "split", "private-text"]);
+    assert!(invalid.stderr.is_empty());
+    assert!(!task_reply(invalid, 2).to_string().contains("private-text"));
+}
+
+#[test]
+fn managed_cli_rejects_default_config_without_echoing_the_submission() {
+    let out = Command::new(env!("CARGO_BIN_EXE_corgi"))
+        .env_clear()
+        .args(["--default-config", "task", "submit"])
+        .args(["--project", "1", "--caller", "test", "--key", "k", "private-text"])
+        .output()
+        .unwrap();
+    assert!(out.stderr.is_empty());
+    let error = task_reply(out, 2);
+    assert!(error["message"].as_str().unwrap().contains("--default-config"));
+    assert!(!error.to_string().contains("private-text"));
+}
+
+#[test]
+fn nested_corgi_still_warns_in_a_live_pane() {
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let Some(core) = Core::start_in("nw", scratch.path().canonicalize().unwrap()) else {
+        return;
+    };
+    // Launch the inner TUI once, from the outer TUI's own pane.
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_corgi"), core.dir.join("corgi")).unwrap();
+    std::fs::write(
+        core.shell(),
+        "#!/bin/sh\nmkdir once || exec sleep 60\nexport CORGI_NESTED=1\nexec ./corgi\n",
+    )
+    .unwrap();
+    let h = Corgi::spawn(&core);
+    h.wait_for("corgi runs in this terminal", 10);
+    h.wait_for("is running corgi inside corgi", 10);
+}
+
+#[test]
+fn managed_attach_keeps_finished_runner_evidence_and_frees_capacity() {
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let Some(core) = Core::start_in("ma", scratch.path().canonicalize().unwrap()) else {
+        return;
+    };
+    core.task(&["create", "--name", "Shop"]);
+    // Saturate the four worker slots. Only the attached runner can unblock the fifth.
+    for key in ["one", "two", "three", "four", "next"] {
+        let fake = if key == "next" { "complete" } else { "hold" };
+        let mut args = vec!["submit", "--project", "1", "--caller", "test", "--key", key, "--direct"];
+        args.extend(["--fake", fake, key]);
+        core.task(&args);
+    }
+    let full = core.wait_requests(|rs| rs[..4].iter().all(|r| r["tasks"][0]["state"] == "running"));
+    assert_eq!(full[4]["state"], "queued");
+    let runner = &full[0]["tasks"][0];
+    let addr = runner["terminal"].as_str().unwrap();
+    let attempt = runner["attempt"].to_string();
+    let before = core.hc(&["get", addr, "--json"]);
+    let mut h = Corgi::spawn_args(&core, &core.dir, &[], (COLS, ROWS), &["attach", addr]);
+    let screen = h.wait_for(&format!("Fake Hold · task {} · attempt {attempt}", runner["id"]), 10);
+    assert!(!screen.iter().any(|line| line.contains("running corgi inside corgi")));
+    core.task(&["release", "--attempt", &attempt]);
+    assert_eq!(h.wait_exit(10), 0);
+    let done = core.wait_requests(|rs| rs[0]["state"] == "succeeded" && rs[4]["state"] == "succeeded");
+    let result = &done[0]["tasks"][0];
+    assert_eq!(result["terminal"], addr);
+    assert_eq!(
+        result["report"],
+        format!("Fake task {} completed (attempt {attempt})", runner["id"])
+    );
+    let record = core.hc(&["get", addr, "--json"]);
+    assert_eq!(record["state"], "finished");
+    assert_eq!(record["exit_code"], 0);
+    assert_eq!(record["labels"]["corgi.attempt"], attempt);
+    assert_eq!(record["labels"], before["labels"]);
+    assert_eq!(record["argv"], before["argv"]);
+    assert_eq!(record["pid"], before["pid"]);
+
+    // Explicitly closing another view must leave the held job under supervisor control.
+    let other = full[1]["tasks"][0]["terminal"].as_str().unwrap();
+    let mut h = Corgi::spawn_args(&core, &core.dir, &[], (COLS, ROWS), &["attach", other]);
+    h.wait_for("NORMAL", 10);
+    h.typ("\x02x");
+    assert_eq!(h.wait_exit(5), 0);
+    assert_eq!(core.hc(&["get", other, "--json"])["state"], "live");
+    for r in &full[1..4] {
+        core.task(&["release", "--attempt", &r["tasks"][0]["attempt"].to_string()]);
+    }
+    core.wait_requests(|rs| rs.iter().all(|r| r["state"] == "succeeded"));
+}
+
+#[test]
+fn managed_overlay_keeps_hidden_turn_unseen_and_notifies() {
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let Some(core) = Core::start_in("mo", scratch.path().canonicalize().unwrap()) else {
+        return;
+    };
+    core.config("[notifications]\nhost = \"osc777\"\n");
+    // A synthetic foreground agent completes on a file signal, without pane input.
+    std::fs::write(
+        core.shell(),
+        r#"#!/bin/sh
+exec perl -e '
+    $| = 1;
+    print "\e]7501;state=working:app=demo\e\\ready\n";
+    until (-e "finish") { select undef, undef, undef, 0.05 }
+    print "\e]7501;state=done:app=demo\e\\completed\n";
+    until (-e "exit") { select undef, undef, undef, 0.05 }'
+"#,
+    )
+    .unwrap();
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("ready", 10);
+    let addr = &live(&core)[0];
+    core.task(&["create", "--name", "Shop"]);
+    h.typ("\x02i");
+    h.wait_for("P1 · Shop", 10);
+    std::fs::write(core.dir.join("finish"), "").unwrap();
+    wait_until("host notification for the covered pane", 10, || {
+        String::from_utf8_lossy(&h.out.lock().unwrap()).contains("777;notify;demo finished")
+    });
+    // Resync while the overlay still hides the focused pane.
+    h.resize(COLS + 4, ROWS);
+    h.wait_for("P1 · Shop", 10);
+    let record = || core.hc(&["get", addr, "--json"]);
+    assert_eq!(record()["turn"], 1);
+    assert!(record()["labels"]["herdr.seen"].is_null());
+    h.typ("\x1b");
+    h.wait_for("completed", 10);
+    wait_until("turn acknowledged on return", 5, || {
+        record()["labels"]["herdr.seen"] == "1"
+    });
+    // A regular pane still removes its own finished terminal.
+    std::fs::write(core.dir.join("exit"), "").unwrap();
+    assert_eq!(h.wait_exit(5), 0);
+    assert!(
+        core.hc(&["ls", "--all"])["terminals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["address"] != *addr)
+    );
 }
 
 // Production adapters can find installed clients even when PATH is empty.

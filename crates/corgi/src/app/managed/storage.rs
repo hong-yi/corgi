@@ -66,6 +66,7 @@ fn hex(bytes: &[u8]) -> String {
 
 impl Lease {
     pub fn acquire(base: &Path, core: &str, client: Option<&str>) -> Result<Self> {
+        ensure!(base.is_absolute(), "managed state directory must be absolute");
         ensure!(!core.trim().is_empty(), "missing core identity");
         let mut dir = base.join("project-drafts");
         for chunk in core.as_bytes().chunks(100) {
@@ -103,8 +104,16 @@ impl Lease {
     pub fn load(&self, project: ProjectId) -> Result<Book> {
         match fs::read(self.path(project)) {
             Ok(bytes) => {
-                let b: Book = serde_json::from_slice(&bytes).context("can't restore draft")?;
+                let mut b: Book = serde_json::from_slice(&bytes).context("can't restore draft")?;
                 b.validate()?;
+                // A crash can precede the first reply (or the write recording its loss).
+                // Treat even older real pending entries as uncertain on recovery.
+                if let Some(p) = &mut b.pending
+                    && p.draft.dispatch.is_some()
+                    && p.rejected.is_none()
+                {
+                    p.uncertain = true;
+                }
                 Ok(b)
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -136,6 +145,16 @@ impl Lease {
 mod tests {
     use super::*;
     use corgi_tasks::{Cursor, Fake};
+
+    #[test]
+    fn relative_state_including_missing_home_never_acquires_a_slot() {
+        for base in ["", ".local/state/corgi", "relative/corgi"] {
+            let Err(e) = Lease::acquire(Path::new(base), "core", None) else {
+                panic!("accepted relative draft directory");
+            };
+            assert!(e.to_string().contains("absolute"));
+        }
+    }
 
     #[test]
     fn two_clients_restore_only_their_own_pending_key_draft_and_cursor() {

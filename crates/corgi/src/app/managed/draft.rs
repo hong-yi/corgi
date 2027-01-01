@@ -1,13 +1,16 @@
 //! The working draft and the immutable revision awaiting a receipt live side by side.
 //! Editing a rejected submission suspends the newer draft until the correction is sent.
 
-use corgi_tasks::{AttemptId, Command, Cursor, Dispatch, Fake, MAX_TEXT_BYTES, ProjectId, Route, TaskId};
+use corgi_tasks::{AttemptId, Command, Cursor, Dispatch, Fake, MAX_TEXT_BYTES, ProjectId, RequestId, Route, TaskId};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 
 /// Reference the selected outcome without copying the report into draft history.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Link {
+    // Seek straight to the source's history page. Older drafts only have task/attempt.
+    #[serde(default)]
+    pub request: Option<RequestId>,
     pub source: TaskId,
     pub attempt: AttemptId,
     pub verify: bool,
@@ -106,6 +109,8 @@ pub(super) struct Pending {
     pub revision: u64,
     pub draft: Editor,
     pub rejected: Option<String>,
+    #[serde(default)]
+    pub uncertain: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -222,13 +227,14 @@ impl Book {
             .take()
             .or_else(|| self.correction.take())
             .unwrap_or_else(|| {
-                self.browsing = None;
-                std::mem::take(&mut self.draft)
+                let original = self.browsing.take().map(|(_, editor)| editor).unwrap_or_default();
+                std::mem::replace(&mut self.draft, original)
             });
         self.pending = Some(Pending {
             revision: self.revision,
             draft,
             rejected: None,
+            uncertain: false,
         });
         Ok(())
     }
@@ -236,7 +242,7 @@ impl Book {
     pub fn ready(&self) -> Option<u64> {
         self.pending
             .as_ref()
-            .filter(|p| p.rejected.is_none())
+            .filter(|p| p.rejected.is_none() && !p.uncertain)
             .map(|p| p.revision)
     }
 
@@ -319,6 +325,27 @@ mod tests {
         assert!(e.insert(&"x".repeat(MAX_TEXT_BYTES)).is_err());
         assert!(e.insert("\x1b[31m").is_err());
         assert_eq!(e.at, 5);
+    }
+
+    #[test]
+    fn queueing_edited_history_restores_the_suspended_draft_immediately() {
+        let mut b = Book::default();
+        b.draft.insert("old").unwrap();
+        b.queue().unwrap();
+        assert!(b.saved(1));
+        b.draft.insert("雪\nnext").unwrap();
+        b.draft.at = 3;
+        b.draft.direct = true;
+        b.recall(true);
+        b.editor_mut().insert("!").unwrap();
+        b.queue().unwrap();
+        assert_eq!(b.pending.as_ref().unwrap().draft.text, "old!");
+        assert!(b.browsing.is_none());
+        assert!(b.draft.direct);
+        assert_eq!((&*b.draft.text, b.draft.at), ("雪\nnext", 3));
+        b.draft.insert("!").unwrap();
+        assert!(b.saved(2));
+        assert_eq!((&*b.draft.text, b.draft.at), ("雪!\nnext", 4));
     }
 
     #[test]

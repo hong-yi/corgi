@@ -116,15 +116,42 @@ enum Command {
     },
 }
 
+impl Cli {
+    fn validate(self) -> Result<Self, clap::Error> {
+        if self.default_config && self.command.is_some() {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "--default-config cannot be used with a subcommand",
+            ));
+        }
+        Ok(self)
+    }
+}
+
+#[test]
+fn default_config_requires_no_subcommand() {
+    let parse = |args: &[&str]| Cli::try_parse_from(args).and_then(Cli::validate);
+    assert!(parse(&["corgi", "--default-config"]).unwrap().default_config);
+    assert!(parse(&["corgi", "--session", "test", "attach", "t1"]).is_ok());
+    assert_eq!(
+        parse(&["corgi", "--default-config", "doctor"]).unwrap_err().kind(),
+        clap::error::ErrorKind::ArgumentConflict
+    );
+}
+
 fn main() -> anyhow::Result<()> {
-    let cli = Cli::try_parse().unwrap_or_else(|e| {
+    let cli = Cli::try_parse().and_then(Cli::validate).unwrap_or_else(|e| {
         #[cfg(unix)]
         if e.use_stderr()
-            && <Cli as clap::CommandFactory>::command()
+            && let Ok(m) = <Cli as clap::CommandFactory>::command()
                 .ignore_errors(true)
                 .try_get_matches()
-                .is_ok_and(|m| m.subcommand_name() == Some("task"))
+            && let Some(("task", task)) = m.subcommand()
         {
+            // Clap can quote a second positional argument from a split prompt.
+            if task.subcommand_name() == Some("submit") && e.kind() != clap::error::ErrorKind::ArgumentConflict {
+                task::error("Invalid arguments. See corgi task submit --help.".into(), e.exit_code());
+            }
             task::error(e.to_string(), e.exit_code());
         }
         e.exit()

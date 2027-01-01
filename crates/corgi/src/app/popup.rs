@@ -181,10 +181,7 @@ impl App {
         };
         // One whose program ended while it was hidden: removed, and a new one started.
         for t in self.terminals.values().filter(mine).filter(|t| !t.is_live()) {
-            let (c, addr) = (self.client.clone(), t.address.clone());
-            tokio::spawn(async move {
-                let _ = c.call("terminal.rm", json!({"terminal": addr})).await;
-            });
+            self.remove_terminal(t);
         }
         match self.terminals.values().filter(mine).find(|t| t.is_live()).cloned() {
             Some(t) => self.popup_started(Ok(t), ask),
@@ -239,14 +236,9 @@ impl App {
         }
         let Some(p) = self.popup.take() else { return };
         self.panes.remove(&p.addr);
-        let live = self.terminals.get(&p.addr).is_some_and(|t| t.is_live());
-        let (c, addr) = (self.client.clone(), p.addr.clone());
-        tokio::spawn(async move {
-            if live {
-                let _ = c.call("terminal.kill", json!({"terminal": addr})).await;
-            }
-            let _ = c.call("terminal.rm", json!({"terminal": addr})).await;
-        });
+        if let Some(t) = self.terminals.get(&p.addr) {
+            self.remove_terminal(t);
+        }
         if let Some(f) = p.tmp {
             let _ = std::fs::remove_file(f);
         }
