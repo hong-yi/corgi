@@ -1,6 +1,6 @@
 //! Exercise all routes with executable fixtures under a fresh private PATH.
-// Run this test again with an isolated environment. No process-wide mutation
-// and no fallback to an installed provider, even when a fixture is missing.
+// Run this test again with an isolated environment. No fallback to an
+// installed provider, even when a fixture is missing.
 use super::{Outcome, Provider};
 #[cfg(feature = "fixture-providers")]
 use super::{probe, run};
@@ -51,6 +51,8 @@ test -z "${CODEX_API_KEY-}${OPENAI_API_KEY-}${ANTHROPIC_API_KEY-}${CLAUDE_CODE_O
 test -z "${CORGI_TOKEN-}${HC_SOCKET-}${AWS_PROFILE-}${GITHUB_TOKEN-}${NODE_OPTIONS-}${OPENAI_BASE_URL-}${ANTHROPIC_BASE_URL-}"
 case "$*" in *secret*|*--model*|*bypass*|*'managed lead'*|*'managed worker'*) exit 32;; esac
 if [ "$1" = --version ]; then
+    test "$#" = 1
+    if read -r unexpected || test -n "$unexpected"; then exit 35; fi
     cat "$base/${0##*/}.banner"
     exit 0
 fi
@@ -61,17 +63,18 @@ input=$(cat)
 case "$input" in *'No hc, tools'*'native subagents'*'request-secret'*) :;; *) exit 33;; esac
 case "$input" in *'managed lead'*) echo lead;; *'managed worker'*) echo worker;; *) exit 34;; esac > "$base/role"
 echo raw-secret >&2
-case "$(cat "$base/action")" in
+action=$(cat "$base/action")
+case "$action" in
   hold|orphan)
     sleep 30 &
     echo "$!" > "$base/child"
-    if [ "$(cat "$base/action")" = hold ]; then wait; fi;;
+    if [ "$action" = hold ]; then wait; fi;;
   no_login) echo "not logged in raw-secret" >&2; exit 1;;
   diagnostics) exec dd if=/dev/zero bs=65536 count=2 >&2;;
   flood) exec dd if=/dev/zero bs=65536 count=17;;
 esac
 sed "s|WORKDIR|$(pwd -P)|g" "$base/output"
-if [ "$(cat "$base/action")" = fail ]; then exit 1; fi
+if [ "$action" = fail ]; then exit 1; fi
 "#;
 
 fn stream(provider: Provider, answer: Value) -> String {
@@ -111,9 +114,34 @@ fn stream(provider: Provider, answer: Value) -> String {
     events.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")
 }
 
+// Container PID 1 may leave orphans as zombies, keeping their process group
+// alive. Adopt only in this isolated test process and wait for the synthetic
+// sleep by PID. The adapter must still kill it and reap its own leader.
+#[cfg(target_os = "linux")]
+fn reap_helper() -> std::thread::JoinHandle<()> {
+    use rustix::process::{WaitOptions, set_child_subreaper, waitpid};
+
+    set_child_subreaper(Some(Pid::INIT)).unwrap();
+    std::thread::spawn(|| {
+        let start = Instant::now();
+        loop {
+            if let Ok(text) = fs::read_to_string("child")
+                && let Some(pid) = text.trim().parse().ok().and_then(Pid::from_raw)
+                && let Ok(Some(_)) = waitpid(Some(pid), WaitOptions::NOHANG)
+            {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "fixture helper survived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    })
+}
+
 fn invoke(provider: Provider, planner: bool, output: &str, action: &str) -> anyhow::Result<Outcome> {
     fs::write("output", output).unwrap();
     fs::write("action", action).unwrap();
+    #[cfg(target_os = "linux")]
+    let reaper = matches!(action, "hold" | "orphan").then(reap_helper);
     let start = Instant::now();
     let outcome = run(provider, planner, "request-secret", Path::new("."), || {
         assert!(start.elapsed() < Duration::from_secs(5));
@@ -123,6 +151,8 @@ fn invoke(provider: Provider, planner: bool, output: &str, action: &str) -> anyh
         assert!(!Path::new(home.trim()).exists());
     }
     if matches!(action, "hold" | "orphan") {
+        #[cfg(target_os = "linux")]
+        reaper.unwrap().join().unwrap();
         let child = fs::read_to_string("child").unwrap().trim().parse().unwrap();
         assert_eq!(test_kill_process(Pid::from_raw(child).unwrap()), Err(Errno::SRCH));
         fs::remove_file("child").unwrap();
@@ -175,6 +205,15 @@ fn exercise(name: &str) {
     rejected(provider, "", "");
     assert!(!Path::new("args").exists());
     fs::write(format!("{name}.banner"), banner).unwrap();
+    // Even a matching banner cannot enable native turns on Linux. Exercise
+    // both public entry points only inside this private fixture PATH.
+    #[cfg(all(not(feature = "fixture-providers"), not(target_os = "macos")))]
+    {
+        let error = super::probe(provider).unwrap_err().to_string();
+        assert!(error.contains("requires macOS"));
+        let turn = super::run(provider, false, "request-secret", Path::new("."), || false);
+        assert_eq!(turn.err().unwrap().to_string(), error);
+    }
     assert_eq!(probe(provider).unwrap(), version);
     for invalid in ["", " ", "bad\0input", &"a".repeat(16385)] {
         assert!(run(provider, false, invalid, Path::new("."), || false).is_err());

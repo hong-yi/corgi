@@ -1,5 +1,5 @@
 //! Release validation only. Never run as part of the ordinary test suite.
-#![cfg(all(unix, not(feature = "fixture-providers")))]
+#![cfg(all(target_os = "macos", not(feature = "fixture-providers")))]
 use corgi_adapters::{Outcome, Provider, TerminationUnknown, run};
 
 fn arithmetic(provider: Provider) {

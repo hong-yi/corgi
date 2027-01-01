@@ -6,7 +6,7 @@
 mod fixture_login;
 #[cfg(test)]
 mod fixtures;
-#[cfg(not(feature = "fixture-providers"))]
+#[cfg(all(not(feature = "fixture-providers"), target_os = "macos"))]
 mod login;
 #[cfg(feature = "fixture-providers")]
 use fixture_login as launch;
@@ -22,6 +22,23 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+
+// Reject unsupported native routes before even looking on PATH. Fixtures
+// have their own launcher on every Unix target.
+#[cfg(all(not(feature = "fixture-providers"), not(target_os = "macos")))]
+mod login {
+    use super::*;
+
+    const UNAVAILABLE: &str = "managed native provider dispatch requires macOS";
+
+    pub(super) fn executable(_: Provider) -> Result<PathBuf> {
+        anyhow::bail!(UNAVAILABLE)
+    }
+
+    pub(super) fn command(_: Provider, _: &Path, _: &Scratch) -> Result<Command> {
+        anyhow::bail!(UNAVAILABLE)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -110,7 +127,7 @@ fn checked(provider: Provider, exe: &Path, cancelled: &mut impl FnMut() -> bool)
     Ok(true)
 }
 
-/// Check the exact CLI banner without authentication or a model request.
+/// Check platform support and the exact CLI banner without authentication or a model request.
 pub fn probe(provider: Provider) -> Result<String> {
     checked(provider, &launch::executable(provider)?, &mut || false)?;
     Ok(provider.info().1.into())

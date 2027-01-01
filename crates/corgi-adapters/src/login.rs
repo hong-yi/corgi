@@ -1,11 +1,8 @@
 //! Launch only known installations. A version banner alone cannot establish
 //! trust in a program selected by a project's PATH.
 use super::{Provider, Scratch};
-#[cfg(target_os = "macos")]
-use anyhow::Context;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rustix::process::getuid;
-#[cfg(target_os = "macos")]
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -18,7 +15,7 @@ fn trusted(path: &Path) -> bool {
                 && (m.uid() == 0 || m.uid() == getuid().as_raw())
                 && m.mode() & 0o002 == 0
                 // Homebrew uses the administrator group on macOS.
-                && (m.mode() & 0o020 == 0 || (cfg!(target_os = "macos") && m.gid() == 80))
+                && (m.mode() & 0o020 == 0 || m.gid() == 80)
         })
     })
 }
@@ -44,7 +41,6 @@ pub(super) fn executable(provider: Provider) -> Result<PathBuf> {
     if provider == Provider::Claude {
         // Never fall through to a system package, npm launcher or wrapper,
         // even for the version probe. Execute the pinned native file itself.
-        #[cfg(target_os = "macos")]
         if native_claude(&bin, &exe, &user_home()?) {
             return Ok(exe);
         }
@@ -62,13 +58,11 @@ pub(super) fn executable(provider: Provider) -> Result<PathBuf> {
     anyhow::bail!("trusted {name} installation not found")
 }
 
-#[cfg(target_os = "macos")]
 fn native_claude(bin: &Path, exe: &Path, home: &Path) -> bool {
     let versions = home.join(".local/share/claude/versions");
     bin == home.join(".local/bin") && exe == versions.join(Provider::Claude.info().1)
 }
 
-#[cfg(target_os = "macos")]
 fn store(provider: Provider, home: &Path) -> Result<PathBuf> {
     let dir = match provider {
         Provider::Codex => home.join(".codex"),
@@ -94,7 +88,6 @@ fn store(provider: Provider, home: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn command(provider: Provider, exe: &Path, scratch: &Scratch) -> Result<Command> {
     let home = user_home()?;
     if provider == Provider::Claude {
@@ -112,7 +105,6 @@ pub(super) fn command(provider: Provider, exe: &Path, scratch: &Scratch) -> Resu
 
 // The pinned CLI enforces the text-only flags in configure() and handles
 // native login itself. Corgi neither inspects its storage nor wraps the CLI.
-#[cfg(target_os = "macos")]
 fn claude_command(exe: &Path, scratch: &Scratch, home: &Path, user: &[u8]) -> Result<Command> {
     let user = std::str::from_utf8(user)
         .ok()
@@ -128,7 +120,6 @@ fn claude_command(exe: &Path, scratch: &Scratch, home: &Path, user: &[u8]) -> Re
     Ok(cmd)
 }
 
-#[cfg(target_os = "macos")]
 fn user_home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -143,7 +134,6 @@ fn user_home() -> Result<PathBuf> {
 
 // Codex and Pi still require OS-enforced read-only login storage.
 // Pass all paths as parameters, never as profile source.
-#[cfg(target_os = "macos")]
 fn guarded(provider: Provider, exe: &Path, scratch: &Scratch, home: &Path, dir: &Path) -> Command {
     let mut cmd = scratch.command(Path::new("/usr/bin/sandbox-exec"));
     let profile = match provider {
@@ -186,12 +176,7 @@ fn guarded(provider: Provider, exe: &Path, scratch: &Scratch, home: &Path, dir: 
     cmd
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(super) fn command(_: Provider, _: &Path, _: &Scratch) -> Result<Command> {
-    anyhow::bail!("read-only local CLI login requires macOS sandbox-exec")
-}
-
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[test]
 fn claude_requires_native_version_and_launcher() {
     let home = Path::new("/Users/synthetic");
@@ -203,7 +188,7 @@ fn claude_requires_native_version_and_launcher() {
     assert!(!native_claude(Path::new("/opt/homebrew/bin"), &exe, home));
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[test]
 fn claude_runs_directly_with_only_native_identity_and_text_settings() {
     let scratch = Scratch::new().unwrap();
@@ -236,7 +221,7 @@ fn claude_runs_directly_with_only_native_identity_and_text_settings() {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[test]
 fn read_only_login_boundary() {
     for provider in [Provider::Codex, Provider::Pi] {
@@ -284,7 +269,7 @@ fn read_only_login_boundary() {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[test]
 fn absent_login_has_safe_recovery_instructions() {
     let fake = Scratch::new().unwrap();

@@ -21,12 +21,16 @@ fn adapter(provider: Provider) -> adapter::Provider {
 
 /// Explicit CLI discovery only. A passing version probe does not test authentication.
 pub fn providers() -> Value {
-    let entries =
-        [Provider::Codex, Provider::Claude, Provider::Pi].map(|provider| match adapter::probe(adapter(provider)) {
-            Ok(version) => json!({"provider":provider, "available":true, "version":version}),
-            Err(error) => json!({"provider":provider, "available":false, "error":message(error)}),
-        });
+    let entries = [Provider::Codex, Provider::Claude, Provider::Pi]
+        .map(|provider| discovery(provider, adapter::probe(adapter(provider))));
     json!({"providers":entries})
+}
+
+fn discovery(provider: Provider, result: Result<String>) -> Value {
+    match result {
+        Ok(version) => json!({"provider":provider, "available":true, "version":version, "login_checked":false}),
+        Err(error) => json!({"provider":provider, "available":false, "error":message(error)}),
+    }
 }
 
 fn text(value: &str, max: usize) -> bool {
@@ -119,12 +123,14 @@ pub(crate) fn run(job: &Job, route: Route, root: &str, mut cancelled: impl FnMut
         let cwd = tempfile::Builder::new()
             .permissions(Permissions::from_mode(0o700))
             .tempdir_in(tmp)?;
-        let provider = adapter(job.provider);
-        adapter::probe(provider)?;
-        if cancelled() {
-            return Ok(adapter::Outcome::Cancelled);
-        }
-        adapter::run(provider, route == Route::Lead, &job.text, cwd.path(), cancelled)
+        // run checks the exact executable's banner with cancellation enabled.
+        adapter::run(
+            adapter(job.provider),
+            route == Route::Lead,
+            &job.text,
+            cwd.path(),
+            cancelled,
+        )
     })();
     outcome(route, response)
 }
@@ -132,6 +138,19 @@ pub(crate) fn run(job: &Job, route: Route, root: &str, mut cancelled: impl FnMut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_reports_version_without_claiming_login() {
+        assert_eq!(
+            discovery(Provider::Pi, Ok("1.12.0".into())),
+            json!({"provider":"pi", "available":true, "version":"1.12.0", "login_checked":false})
+        );
+        let error = anyhow::anyhow!("private cause").context("requires macOS");
+        assert_eq!(
+            discovery(Provider::Codex, Err(error)),
+            json!({"provider":"codex", "available":false, "error":"requires macOS"})
+        );
+    }
 
     fn completed(route: Route, session: &str, report: &str, tasks: Vec<String>) -> Observation {
         outcome(

@@ -12,6 +12,7 @@ use corgi_tasks::{
 };
 use std::io::Read;
 
+mod review;
 mod worktree;
 pub(crate) use worktree::leased;
 
@@ -81,6 +82,9 @@ pub enum Action {
     },
     /// Reconstruct a text-only handoff from one successful task report. Never resumes a session.
     FollowUp(FollowUp),
+    /// List, preview, explicitly share or recheck a pinned GitHub PR diff.
+    #[command(subcommand)]
+    Review(review::Action),
     /// Preview, approve or release a worker patch in a new local worktree.
     Worktree(worktree::Args),
     /// Page through project history without marking reports read.
@@ -241,7 +245,7 @@ fn read_text(input: impl Read) -> Result<String> {
 impl Action {
     fn command(self, input: impl Read) -> Result<Command> {
         Ok(match self {
-            Self::Providers | Self::Worktree(_) => unreachable!("local operation"),
+            Self::Providers | Self::Review(_) | Self::Worktree(_) => unreachable!("local operation"),
             Self::Health => Command::Health,
             Self::Projects => Command::Projects,
             Self::Create { name, root, workspace } => Command::Create {
@@ -333,6 +337,10 @@ pub fn error(mut message: String, status: i32) -> ! {
     // Clap may quote an accidentally supplied positional prompt in its diagnostic.
     if status == 2 {
         for (a, b) in std::env::args_os().zip(std::env::args_os().skip(1)) {
+            if a == "task" && b == "review" {
+                message = "Invalid arguments. See corgi task review --help.".into();
+                break;
+            }
             if a == "task" && b == "worktree" {
                 message = "Invalid arguments. See corgi task worktree --help.".into();
                 break;
@@ -361,6 +369,13 @@ pub fn run(transport: &hc_proto::Transport, action: Action) -> Result<()> {
         .enable_all()
         .build()
         .unwrap_or_else(|e| error(e.to_string(), 1));
+    if let Action::Review(args) = action {
+        let reply = runtime
+            .block_on(args.run(transport))
+            .unwrap_or_else(|e| error(e.to_string(), 1));
+        println!("{reply}");
+        return Ok(());
+    }
     let call = |cmd| runtime.block_on(corgi_supervisor::call(transport, &crate::paths::state_dir(), cmd));
     if let Action::Worktree(args) = action {
         let reply = args

@@ -1,6 +1,8 @@
 # Managed text turns
 
-Call `probe(provider)` only on explicit opt-in. It runs `--version` with a temporary home and checks the whole banner. Run synchronous `run(provider, planner, text, cwd, cancelled)` in the attempt runner, away from project input. It repeats the check. The caller owns the terminal, identity, route, cancellation intent and durable receipt. Keep fake as the default.
+Call `probe(provider)` only on explicit opt-in. Native discovery outside macOS reports all three providers unavailable before searching PATH. On macOS and in Unix fixture builds, discovery runs only `--version` with a temporary home and checks the whole banner. A successful `task providers` entry includes `available: true`, the version and `login_checked: false`. Login and quota remain unknown.
+
+Run synchronous `run(provider, planner, text, cwd, cancelled)` in the attempt runner, away from project input. It checks the banner once per attempt. The caller owns the terminal, identity, route, cancellation intent and durable receipt. Keep fake as the default.
 
 Only trusted, one-shot text is supported. The runner must authorize this scope before calling. The text-only contract excludes repository access, edits, tool approvals, native delegation, resume, steering, Pi RPC and model selection. The supplied project path is unused. Each invocation gets a fresh private scratch cwd and temporary directory. Probes and fixtures also use scratch for HOME and provider configuration roots. Prompts travel over stdin. Output and diagnostics stay private except for validated answers, session IDs and fixed error categories. Limits are 16 KiB input, 1 MiB stdout, 64 KiB stderr, 5 seconds for probes and 180 seconds for turns.
 

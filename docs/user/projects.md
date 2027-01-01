@@ -160,6 +160,8 @@ Keep secrets out. corgi adds no repository files, terminal output, conversation 
 
 ### Use the CLI
 
+For a text-only review across repositories, [list open GitHub PRs and approve a pinned diff](reviews.md) for each worker separately.
+
 Use `corgi task --help`. Put `--session NAME` or `--socket PATH` before `task` to select the same local core as the TUI. Commands print one JSON reply on stdout and exit 0 on success, 1 on failure or 2 for invalid arguments. A receipt confirms intake. A queued lead request gets a task when the lead is free. Check completion separately. Replace the example IDs with yours.
 
 ```sh
