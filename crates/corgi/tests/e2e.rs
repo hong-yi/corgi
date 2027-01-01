@@ -3884,6 +3884,152 @@ fn managed_cli_keeps_probes_local_and_prompt_errors_private() {
     assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-prompt"));
     let error = task_reply(invalid, 2);
     assert!(!error.to_string().contains("private-prompt"));
+    let invalid = run(&["follow-up", "--stdin", "private-instruction"]);
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-instruction"));
+    assert!(!task_reply(invalid, 2).to_string().contains("private-instruction"));
+}
+
+#[test]
+fn managed_cli_follow_up_shares_one_report_only_after_approval() {
+    let Some(core) = Core::start(&format!("fu{}", std::process::id())) else {
+        return;
+    };
+    // The core itself must start without inherited credentials or provider paths.
+    let hc = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(hc_bin()))
+        .find(|p| p.is_file())
+        .unwrap();
+    std::os::unix::fs::symlink(hc.canonicalize().unwrap(), core.dir.join("hc")).unwrap();
+    let fixture = |name: &str, script: &str| {
+        let exe = core.dir.join(name);
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(exe, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    };
+    fixture(
+        "claude",
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo '2.1.358 (Claude Code)'; exit; fi
+case "$*" in *first-instruction*) exit 1;; esac
+case "$(/bin/cat)" in
+  *original-prompt*) exit 1;;
+  *'Follow-up to T1 (reconstructed handoff)'*'Fake task 1 completed'*first-instruction) ;;
+  *) exit 1;;
+esac
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"permission_denials":[],"session_id":"fixture-session","result":"{\"report\":\"evidence\",\"tasks\":[]}"}'
+"#,
+    );
+    fixture(
+        "codex",
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'codex-cli 0.180.0'; exit; fi
+case "$(/bin/cat)" in
+  *original-prompt*|*first-instruction*|*fixture-session*|*'Fake task'*) exit 1;;
+  *'Verification of T2 (reconstructed handoff)'*evidence*check) ;;
+  *) exit 1;;
+esac
+printf '%s\n' '{"type":"thread.started","thread_id":"check-session"}' '{"type":"turn.started"}' \
+  '{"type":"item.completed","item":{"type":"agent_message","text":"{\"report\":\"checked\",\"tasks\":[]}"}}' '{"type":"turn.completed"}'
+"#,
+    );
+    let run = |args: &[&str], input: &str, code| {
+        let mut child = core
+            .task_command(args)
+            .env_clear()
+            .envs(core.env())
+            .env("SHELL", core.shell())
+            .env("HOME", &core.dir)
+            .env("PATH", &core.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if code != 2 {
+            child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("first-instruction"));
+        task_reply(out, code)
+    };
+    let wait = |n: usize| {
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let mut snapshot = run(&["list", "--project", "1"], "", 0);
+            let state = &snapshot["requests"][n - 1]["state"];
+            if state == "succeeded" {
+                return snapshot["requests"].take();
+            }
+            assert!(state != "failed" && Instant::now() < end, "{snapshot}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    run(&["create", "--name", "test"], "", 0);
+    run(&["create", "--name", "other"], "", 0);
+    run(
+        &[
+            "submit",
+            "--direct",
+            "--project",
+            "1",
+            "--caller",
+            "test",
+            "--key",
+            "fake",
+            "--stdin",
+        ],
+        "original-prompt",
+        0,
+    );
+    let original = wait(1);
+    let args = [
+        "follow-up",
+        "--project",
+        "1",
+        "--caller",
+        "test",
+        "--key",
+        "next",
+        "--source",
+        "1",
+        "--worker",
+        "claude",
+        "--stdin",
+    ];
+    let first = "first-instruction\n";
+    run(&args, first, 2);
+    let mut foreign = args;
+    foreign[2] = "2";
+    for mode in ["--preview", "--approve-handoff"] {
+        let error = run(&[&foreign[..], &[mode]].concat(), first, 1);
+        assert!(!error.to_string().contains("first-instruction"));
+    }
+    let preview = run(&[&args[..], &["--preview"]].concat(), first, 0);
+    assert_eq!(preview["reply"], "preview");
+    assert_eq!(preview["instruction"], first);
+    assert_eq!(preview["report"], original[0]["tasks"][0]["report"]);
+    assert_eq!(preview["worker"], "claude");
+    assert!(!preview.to_string().contains("original-prompt"));
+    assert_eq!(wait(1), original);
+    let approved = [&args[..], &["--approve-handoff"]].concat();
+    let receipt = run(&approved, first, 0);
+    assert_eq!(receipt["task"], 2);
+    assert_eq!(run(&approved, first, 0), receipt);
+    run(&approved, "changed", 1);
+    run(&[&approved[..], &["--verify"]].concat(), first, 1);
+    let two = wait(2);
+    assert_eq!(two[1]["tasks"][0]["report"], "evidence");
+    let mut verify = args;
+    verify[6] = "check";
+    verify[8] = "2";
+    verify[10] = "codex";
+    run(&[&verify[..], &["--approve-handoff", "--verify"]].concat(), "check", 0);
+    let all = wait(3);
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    assert_eq!(all[0], original[0]);
+    assert_eq!(all[1], two[1]);
+    assert_eq!(all[2]["text"], "Verification of T2 · check");
+    assert_eq!(all[2]["tasks"][0]["parent"], 2);
+    assert_eq!(all[2]["tasks"][0]["report"], "checked");
 }
 
 #[test]

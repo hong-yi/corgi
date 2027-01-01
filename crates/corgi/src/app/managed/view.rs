@@ -37,11 +37,37 @@ pub(super) fn report_key(inbox: &mut Inbox, screen: Rect, key: KeyCode) {
     let Some(text) = inbox.current().and_then(super::inbox::Row::report) else {
         return;
     };
+    inbox.scroll = scroll_text(text, screen, 6, inbox.scroll, key);
+}
+
+fn handoff_text(inbox: &Inbox, draft: &Editor) -> Option<String> {
+    let link = draft.link?;
+    let report = inbox.source_report(link)?;
+    let kind = if link.verify { "Verification" } else { "Follow-up" };
+    Some(format!(
+        "{kind} T{}\nReport {report:?}\nInstruction {:?}",
+        link.source.0, draft.text
+    ))
+}
+
+pub(super) fn review_key(s: &mut Session, screen: Rect, key: KeyCode) {
+    if let Some(Prompt::Review { retry, scroll }) = s.prompt
+        && let Some(draft) = s.review_draft(retry)
+        && let Some(text) = handoff_text(&s.inbox, draft)
+    {
+        s.prompt = Some(Prompt::Review {
+            retry,
+            scroll: scroll_text(&text, screen, 9, scroll, key),
+        });
+    }
+}
+
+fn scroll_text(text: &str, screen: Rect, reserved: u16, scroll: usize, key: KeyCode) -> usize {
     let outer = ui::centered(screen, 92, 27);
-    let page = (outer.height - 6) as usize;
+    let page = (outer.height - reserved) as usize;
     let last = wrap(text, outer.width - 2, None).0.len().saturating_sub(page);
-    let at = inbox.scroll.min(last);
-    inbox.scroll = match key {
+    let at = scroll.min(last);
+    match key {
         KeyCode::Home => 0,
         KeyCode::End => last,
         KeyCode::Up | KeyCode::Char('k') => at.saturating_sub(1),
@@ -49,7 +75,7 @@ pub(super) fn report_key(inbox: &mut Inbox, screen: Rect, key: KeyCode) {
         KeyCode::PageUp => at.saturating_sub(page),
         KeyCode::PageDown => (at + page).min(last),
         _ => at,
-    };
+    }
 }
 
 struct Panel<'a> {
@@ -108,11 +134,11 @@ impl Panel<'_> {
     fn prompt(&mut self, s: &Session, prompt: Prompt) {
         let h = self.area.height;
         match prompt {
-            Prompt::Worker | Prompt::Lead(_) => {
-                let (title, zero) = if let Prompt::Lead(worker) = prompt {
-                    (format!("Lead for {worker:?} worker"), "0 Direct · no lead")
-                } else {
-                    ("Choose worker".into(), "0 Local fake")
+            Prompt::Worker | Prompt::Lead(_) | Prompt::Handoff(_) => {
+                let (title, zero) = match prompt {
+                    Prompt::Lead(worker) => (format!("Lead for {worker:?} worker"), "0 Direct · no lead"),
+                    Prompt::Handoff(link) => (format!("T{} · choose worker", link.source.0), "Reconstructed handoff"),
+                    _ => ("Choose worker".into(), "0 Local fake"),
                 };
                 self.line(0, &title, self.hint());
                 for (i, label) in [zero, "1 Codex", "2 Claude", "3 Pi"].iter().enumerate() {
@@ -120,27 +146,53 @@ impl Panel<'_> {
                 }
                 self.line(5, "Real · trusted text only", self.hint());
                 self.line(6, "No files, tools, writes", self.hint());
-                self.line(h - 1, "0–3 choose · Esc back", self.hint());
+                let keys = if matches!(prompt, Prompt::Handoff(_)) {
+                    "1–3"
+                } else {
+                    "0–3"
+                };
+                self.line(h - 1, &format!("{keys} choose · Esc back"), self.hint());
             }
-            Prompt::Send | Prompt::Retry => {
-                let (title, draft) = if matches!(prompt, Prompt::Retry) {
-                    let Some(p) = &s.book.pending else { return };
-                    (format!("Retry #{}?", p.revision), &p.draft)
-                } else {
-                    ("Send to real providers?".into(), s.book.editor())
-                };
+            Prompt::Review { retry, scroll } => {
+                let Some(draft) = s.review_draft(retry) else { return };
                 let Some(d) = draft.dispatch else { return };
-                self.line(0, &title, self.hint());
-                self.line(1, &destination(d), self.selected());
-                self.line(2, "Trusted text only", self.hint());
-                self.line(3, "No files, tools, writes", self.hint());
-                let scope = if d.lead.is_some() {
-                    "Lead → 0–4 worker tasks"
+                let title = if retry {
+                    "Retry saved submission?"
                 } else {
-                    "One worker task"
+                    "Send to real providers?"
                 };
-                self.line(4, scope, self.normal());
-                self.message(5, &draft.text, h - 6);
+                self.line(0, title, self.hint());
+                self.line(1, &destination(d), self.selected());
+                if draft.link.is_some() {
+                    let Some(text) = handoff_text(&s.inbox, draft) else {
+                        self.line(2, "Source unavailable", self.hint());
+                        self.line(3, "Esc back", self.hint());
+                        return;
+                    };
+                    self.line(2, "Reconstructed handoff", self.hint());
+                    self.line(3, "Text only · no resume", self.hint());
+                    let lines = wrap(&text, self.area.width, None).0;
+                    let page = (h - 6) as usize;
+                    let start = scroll.min(lines.len().saturating_sub(page));
+                    for (i, l) in lines.iter().skip(start).take(page).enumerate() {
+                        self.line(4 + i as u16, l, self.normal());
+                    }
+                    self.line(
+                        h - 2,
+                        &format!("↑↓ PgUp/Dn · {}/{}", start + 1, lines.len()),
+                        self.hint(),
+                    );
+                } else {
+                    self.line(2, "Trusted text only", self.hint());
+                    self.line(3, "No files, tools, writes", self.hint());
+                    let scope = if d.lead.is_some() {
+                        "Lead → 0–4 worker tasks"
+                    } else {
+                        "One worker task"
+                    };
+                    self.line(4, scope, self.normal());
+                    self.message(5, &draft.text, h - 6);
+                }
                 self.line(h - 1, "^Y confirm · Esc back", self.hint());
             }
         }
@@ -161,6 +213,16 @@ impl Panel<'_> {
             "Draft"
         };
         let mut top = 1;
+        if let Some(link) = e.link
+            && let Some(d) = e.dispatch
+        {
+            let kind = if link.verify { "Verification" } else { "Follow-up" };
+            self.line(0, &format!("{kind} T{}", link.source.0), self.hint());
+            self.line(1, &format!("Real · {:?} · F4 worker", d.worker), self.hint());
+            self.line(h - 2, "^S review · Tab inbox", self.hint());
+            self.line(h - 1, "Esc discard handoff", self.hint());
+            return self.editor(e, 2, h - 4);
+        }
         if let Some(d) = e.dispatch {
             self.line(0, &format!("Real · {}", destination(d)), self.hint());
             self.line(1, &format!("{heading} · text only · F4 destination"), self.hint());
@@ -222,7 +284,12 @@ impl Panel<'_> {
             for (i, line) in lines.iter().skip(start).take(page).enumerate() {
                 self.line(1 + i as u16, line, self.normal());
             }
-            self.line(h - 2, "↑↓ PgUp/Dn Home End", self.hint());
+            let hint = if selected.link(false).is_some() {
+                "f follow-up · v verify · ↑↓ PgUp/Dn Home End"
+            } else {
+                "↑↓ PgUp/Dn Home End"
+            };
+            self.line(h - 2, hint, self.hint());
             let mark = if selected.command('r').is_some() {
                 " · r read"
             } else {
@@ -238,7 +305,8 @@ impl Panel<'_> {
         for row in inbox.rows().skip(start).take(room) {
             let on = row.id() == selected.id();
             let style = if on { self.selected() } else { self.normal() };
-            let label = format!("{} · {}", row.label(), row.request.text.lines().next().unwrap_or(""));
+            let body = row.linked_text().map_or(row.request.text.as_str(), |(_, body)| body);
+            let label = format!("{} · {}", row.label(), body.lines().next().unwrap_or(""));
             self.line(y, &label, style);
             y += 1;
         }

@@ -1,8 +1,9 @@
 //! The snapshot owns the rows. Replay invalidates it without generating duplicate
 //! reports, changing the selected task or acknowledging anything on the user's behalf.
 
+use super::draft::Link;
 use corgi_tasks::{
-    Command, Cursor, Event, Fake, RequestId, RequestState, RequestView, Snapshot, TaskId, TaskState, TaskView,
+    Command, Cursor, Event, Fake, RequestId, RequestState, RequestView, Route, Snapshot, TaskId, TaskState, TaskView,
 };
 
 pub(super) fn replay(after: Cursor, events: &[Event], cursor: Cursor) -> anyhow::Result<bool> {
@@ -36,6 +37,26 @@ impl<'a> Row<'a> {
         self.task?.report.as_deref()
     }
 
+    pub fn link(self, verify: bool) -> Option<Link> {
+        let t = self.task?;
+        let attempt = t.attempt?;
+        (t.state == TaskState::Succeeded && t.report.is_some()).then_some(Link {
+            source: t.id,
+            attempt,
+            verify,
+        })
+    }
+
+    // The store prefixes linked direct requests. A planner's children also
+    // have parents, but their request text is entirely user-supplied.
+    pub fn linked_text(self) -> Option<(&'a str, &'a str)> {
+        self.task?.parent?;
+        if self.request.route != Route::Direct {
+            return None;
+        }
+        self.request.text.split_once(" · ")
+    }
+
     pub fn agent(self) -> Option<(crate::status::Agent, &'static str)> {
         use crate::status::Agent;
         let t = self.task?;
@@ -64,7 +85,10 @@ impl<'a> Row<'a> {
         };
         let unread = if t.unread { " · unread" } else { "" };
         match (t.provider, t.parent) {
-            (Some(p), Some(parent)) => format!("  ↳ T{} · T{} {state} · {p:?}{unread}", parent.0, t.id.0),
+            (Some(p), Some(parent)) => match self.linked_text() {
+                Some((label, _)) => format!("R{} {label} · T{} {state} · {p:?}{unread}", r.id.0, t.id.0),
+                None => format!("  ↳ T{} · T{} {state} · {p:?}{unread}", parent.0, t.id.0),
+            },
             (Some(p), None) => format!("R{} · T{} {state} · {p:?}{unread}", r.id.0, t.id.0),
             (None, _) => format!("R{} {:?} · T{} {state}{unread}", r.id.0, r.state, t.id.0),
         }
@@ -119,6 +143,15 @@ impl Inbox {
 
     pub fn current(&self) -> Option<Row<'_>> {
         self.rows().find(|r| Some(r.id()) == self.selected)
+    }
+
+    pub fn source_report(&self, link: Link) -> Option<&str> {
+        self.rows()
+            .find(|r| {
+                r.link(link.verify)
+                    .is_some_and(|l| l.source == link.source && l.attempt == link.attempt)
+            })?
+            .report()
     }
 
     pub fn apply(&mut self, s: Snapshot) {
@@ -244,6 +277,34 @@ mod tests {
         assert!(replay(Cursor(2), &[e.clone(), e.clone()], Cursor(7)).unwrap());
         assert!(!replay(Cursor(7), &[e], Cursor(7)).unwrap());
         assert!(replay(Cursor(7), &[], Cursor(8)).is_err());
+    }
+
+    #[test]
+    fn linked_requests_keep_their_own_identity_and_cancellation() {
+        use corgi_tasks::Provider;
+        let mut snapshot = fixture();
+        let r = &mut snapshot.requests[0];
+        let t = &mut r.tasks[0];
+        t.provider = Some(Provider::Pi);
+        t.state = TaskState::Running;
+        t.parent = Some(TaskId(5));
+        for kind in ["Follow-up to T5", "Verification of T5"] {
+            r.text = format!("{kind} · recheck · all");
+            let row = Row {
+                request: r,
+                task: r.tasks.first(),
+            };
+            assert_eq!(row.label(), format!("R2 {kind} · T12 Running · Pi"));
+            assert_eq!(row.linked_text(), Some((kind, "recheck · all")));
+            assert_eq!(row.command('x'), Some(Command::Cancel { request: RequestId(2) }));
+        }
+        r.route = Route::Lead;
+        let child = Row {
+            request: r,
+            task: r.tasks.first(),
+        };
+        assert!(child.linked_text().is_none());
+        assert!(!child.label().contains("Verification"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use super::{App, Conn, Mode, Msg};
 use connection::{Binding, Choices, Opened, Remote, Writer};
 use corgi_tasks::{Command, Dispatch, ProjectId, Provider, Reply, Snapshot, TaskId};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use draft::Book;
+use draft::{Book, Editor, Link};
 use inbox::Inbox;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -58,8 +58,8 @@ enum Change {
 enum Prompt {
     Worker,
     Lead(Provider),
-    Send,
-    Retry,
+    Handoff(Link),
+    Review { retry: bool, scroll: usize },
 }
 
 struct Session {
@@ -181,11 +181,31 @@ impl Session {
         }
     }
 
+    fn review_draft(&self, retry: bool) -> Option<&Editor> {
+        if retry {
+            Some(&self.book.pending.as_ref()?.draft)
+        } else {
+            Some(self.book.editor())
+        }
+    }
+
+    fn handoff(&mut self, verify: bool) -> bool {
+        let Some(link) = self.inbox.current().and_then(|r| r.link(verify)) else {
+            return false;
+        };
+        if self.book.pending.is_some() || self.book.handoff.is_some() {
+            self.notice = "Finish the pending submission or handoff first · Tab draft".into();
+            return false;
+        }
+        self.prompt = Some(Prompt::Handoff(link));
+        true
+    }
+
     fn compose(&mut self, k: KeyEvent) -> Result<(), &'static str> {
         let ctrl = k.modifiers == KeyModifiers::CONTROL;
         if let Some(prompt) = self.prompt {
             match prompt {
-                Prompt::Worker | Prompt::Lead(_) if k.modifiers.is_empty() => {
+                Prompt::Worker | Prompt::Lead(_) | Prompt::Handoff(_) if k.modifiers.is_empty() => {
                     let choice = match k.code {
                         KeyCode::Char('0') => None,
                         KeyCode::Char('1') => Some(Provider::Codex),
@@ -193,7 +213,12 @@ impl Session {
                         KeyCode::Char('3') => Some(Provider::Pi),
                         _ => return Ok(()),
                     };
-                    if let Prompt::Lead(worker) = prompt {
+                    if let Prompt::Handoff(link) = prompt {
+                        let Some(worker) = choice else { return Ok(()) };
+                        let draft = self.book.handoff.get_or_insert_with(Editor::default);
+                        draft.link = Some(link);
+                        draft.dispatch = Some(Dispatch { lead: None, worker });
+                    } else if let Prompt::Lead(worker) = prompt {
                         self.book.editor_mut().dispatch = Some(Dispatch { lead: choice, worker });
                     } else if let Some(worker) = choice {
                         self.prompt = Some(Prompt::Lead(worker));
@@ -202,8 +227,21 @@ impl Session {
                         self.book.editor_mut().dispatch = None;
                     }
                 }
-                Prompt::Send if ctrl && k.code == KeyCode::Char('y') => self.book.queue()?,
-                Prompt::Retry if ctrl && k.code == KeyCode::Char('y') => self.allow_retry(),
+                Prompt::Review { retry, .. } if ctrl && k.code == KeyCode::Char('y') => {
+                    let Some(draft) = self.review_draft(retry) else {
+                        return Ok(());
+                    };
+                    if let Some(link) = draft.link
+                        && self.inbox.source_report(link).is_none()
+                    {
+                        return Err("Source unavailable · check task history");
+                    }
+                    if retry {
+                        self.allow_retry();
+                    } else {
+                        self.book.queue()?;
+                    }
+                }
                 _ => return Ok(()),
             }
             self.notice.clear();
@@ -213,13 +251,16 @@ impl Session {
         }
         match k.code {
             KeyCode::F(4) if k.modifiers.is_empty() => {
-                self.prompt = Some(Prompt::Worker);
+                self.prompt = Some(self.book.editor().link.map_or(Prompt::Worker, Prompt::Handoff));
                 return Ok(());
             }
             KeyCode::Char('s') if ctrl => {
                 if self.book.editor().dispatch.is_some() {
                     self.book.check_queue()?;
-                    self.prompt = Some(Prompt::Send);
+                    self.prompt = Some(Prompt::Review {
+                        retry: false,
+                        scroll: 0,
+                    });
                     return Ok(());
                 }
                 self.book.queue()?;
@@ -229,7 +270,7 @@ impl Session {
                 if (self.retry.is_some() || self.book.rejected().is_some())
                     && self.book.pending.as_ref().is_some_and(|p| p.draft.dispatch.is_some())
                 {
-                    self.prompt = Some(Prompt::Retry);
+                    self.prompt = Some(Prompt::Review { retry: true, scroll: 0 });
                     return Ok(());
                 }
                 self.allow_retry();
@@ -554,6 +595,10 @@ impl App {
                 if s.prompt.take().is_some() || s.inbox.confirm.take().is_some() {
                     return;
                 }
+                if page == Page::Compose && s.book.handoff.take().is_some() {
+                    s.persist();
+                    return;
+                }
                 if matches!(page, Page::Inbox { .. }) && s.inbox.report_open {
                     s.inbox.report_open = false;
                     s.inbox.scroll = 0;
@@ -604,8 +649,14 @@ impl App {
                         Page::Inbox { .. } => Page::Compose,
                     });
                 } else if page == Page::Compose {
-                    if let Err(e) = s.compose(k) {
+                    if matches!(s.prompt, Some(Prompt::Review { .. })) && k.modifiers.is_empty() {
+                        view::review_key(s, self.screen, k.code);
+                    } else if let Err(e) = s.compose(k) {
                         s.notice = e.into();
+                    }
+                } else if s.inbox.report_open && k.modifiers.is_empty() && matches!(k.code, KeyCode::Char('f' | 'v')) {
+                    if s.handoff(k.code == KeyCode::Char('v')) {
+                        self.mode = Mode::Managed(Page::Compose);
                     }
                 } else {
                     s.inbox_key(k, self.screen);
@@ -666,6 +717,96 @@ mod tests {
         session.inbox.apply(snap);
         state.sessions.insert(id, session);
         (state, rx, lease, dir)
+    }
+
+    #[tokio::test]
+    async fn handoff_reviews_one_attempt_and_suspends_the_composer_until_confirmation() {
+        use corgi_tasks::{AttemptId, TaskState};
+        use ratatui::{buffer::Buffer, layout::Rect};
+
+        let (mut state, _rx, lease, dir) = fixture();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut snap = inbox::fixture();
+        let t = &mut snap.requests[0].tasks[0];
+        t.state = TaskState::Succeeded;
+        t.report = Some(format!("proof\n\u{202e}{}", "雪".repeat(600)));
+        t.unread = true;
+        state.paste(Page::Compose, "left-right");
+        let s = state.active().unwrap();
+        s.book.draft.at = 5;
+        assert!(!s.handoff(true));
+        s.apply(snap.clone());
+        assert!(s.handoff(true));
+        s.compose(key(KeyCode::Char('2'))).unwrap();
+        state.paste(Page::Compose, "check\nthis");
+        let s = state.active().unwrap();
+        s.compose(ctrl('s')).unwrap();
+        assert!(s.book.pending.is_none());
+        let area = Rect::new(0, 0, 50, 16);
+        let draw = |state: &State| {
+            let mut buf = Buffer::empty(area);
+            let theme = crate::theme::builtin("terminal").unwrap();
+            state.render(Page::Compose, area, &mut buf, &theme);
+            buf.content.iter().map(|cell| cell.symbol()).collect::<String>()
+        };
+        let start = draw(&state);
+        for label in [
+            "Claude",
+            "Reconstructed handoff",
+            "Verification T12",
+            "proof\\n",
+            "^Y confirm",
+        ] {
+            assert!(start.contains(label), "{label}");
+        }
+        assert!(!start.contains('\u{202e}'));
+        state.paste(Page::Compose, "ignored");
+        view::review_key(state.active().unwrap(), area, KeyCode::End);
+        assert!(draw(&state).contains(r#"Instruction "check\nthis""#));
+        let s = state.active().unwrap();
+        let id = s.id;
+        let mut changed = snap.clone();
+        changed.requests[0].tasks[0].attempt = Some(AttemptId(10));
+        s.apply(changed);
+        assert!(s.compose(ctrl('y')).is_err());
+        assert!(s.book.pending.is_none());
+        state.flush().await.unwrap();
+
+        let mut restored = lease.load(id).unwrap();
+        assert_eq!(restored.editor().text, "check\nthis");
+        assert!(restored.ready().is_none());
+        assert_eq!(restored.draft.text, "left-right");
+        assert_eq!(restored.draft.at, 5);
+        // Reopen with the same source. There is no connected worker in this fixture.
+        let (mut state, _rx, _lease, other) = fixture();
+        let s = state.active().unwrap();
+        restored.history.push(Editor::default());
+        s.book = restored;
+        s.apply(snap);
+        s.compose(ctrl('p')).unwrap();
+        s.compose(ctrl('s')).unwrap();
+        s.compose(ctrl('y')).unwrap();
+        let original = s.book.submit(id, 1).unwrap();
+        assert!(
+            matches!(&original, Command::FollowUp { source: TaskId(12), worker: Provider::Claude,
+            verify: true, text, .. } if text == "check\nthis")
+        );
+        assert_eq!(s.book.editor().at, 5);
+        s.book.editor_mut().insert("middle-").unwrap();
+        s.reply(Some(1), Err("lost receipt".into()));
+        s.compose(ctrl('r')).unwrap();
+        assert!(s.retry.is_some());
+        s.compose(ctrl('y')).unwrap();
+        assert_eq!(s.book.submit(id, 1), Some(original));
+        assert!(s.book.saved(1));
+        assert_eq!(s.book.history.len(), 1);
+        assert_eq!(s.book.editor().text, "left-middle-right");
+        assert!(s.book.editor().dispatch.is_none());
+        assert!(s.inbox.current().unwrap().needs_you());
+        state.flush().await.unwrap();
+        std::fs::remove_dir_all(other).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

@@ -1,9 +1,17 @@
 //! The working draft and the immutable revision awaiting a receipt live side by side.
 //! Editing a rejected submission suspends the newer draft until the correction is sent.
 
-use corgi_tasks::{Command, Cursor, Dispatch, Fake, MAX_TEXT_BYTES, ProjectId, Route};
+use corgi_tasks::{AttemptId, Command, Cursor, Dispatch, Fake, MAX_TEXT_BYTES, ProjectId, Route, TaskId};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
+
+/// Reference the selected outcome without copying the report into draft history.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) struct Link {
+    pub source: TaskId,
+    pub attempt: AttemptId,
+    pub verify: bool,
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Editor {
@@ -14,6 +22,8 @@ pub(super) struct Editor {
     pub fake: Fake,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch: Option<Dispatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
 }
 
 impl Editor {
@@ -104,6 +114,8 @@ pub(super) struct Book {
     pub cursor: Cursor,
     pub draft: Editor,
     pub pending: Option<Pending>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<Editor>,
     pub correction: Option<Editor>,
     pub(super) revision: u64,
     pub(super) history: Vec<Editor>,
@@ -117,17 +129,26 @@ impl Book {
             self.correction.is_none() || self.rejected().is_some(),
             "invalid correction"
         );
+        anyhow::ensure!(
+            self.handoff
+                .as_ref()
+                .is_none_or(|e| e.link.is_some() && self.pending.is_none()),
+            "invalid handoff draft"
+        );
         if let Some(p) = &self.pending {
             anyhow::ensure!(p.revision == self.revision, "inconsistent draft revision");
         }
         for e in std::iter::once(&self.draft)
+            .chain(&self.handoff)
             .chain(&self.history)
             .chain(self.pending.iter().map(|p| &p.draft))
             .chain(&self.correction)
             .chain(self.browsing.iter().map(|(_, e)| e))
         {
             anyhow::ensure!(
-                e.text.len() <= MAX_TEXT_BYTES && e.text.is_char_boundary(e.at),
+                e.text.len() <= MAX_TEXT_BYTES
+                    && e.text.is_char_boundary(e.at)
+                    && (e.link.is_none() || e.dispatch.is_some_and(|d| d.lead.is_none())),
                 "invalid draft or cursor"
             );
         }
@@ -135,11 +156,17 @@ impl Book {
     }
 
     pub fn editor(&self) -> &Editor {
-        self.correction.as_ref().unwrap_or(&self.draft)
+        self.handoff
+            .as_ref()
+            .or(self.correction.as_ref())
+            .unwrap_or(&self.draft)
     }
 
     pub fn editor_mut(&mut self) -> &mut Editor {
-        self.correction.as_mut().unwrap_or(&mut self.draft)
+        self.handoff
+            .as_mut()
+            .or(self.correction.as_mut())
+            .unwrap_or(&mut self.draft)
     }
 
     pub fn rejected(&self) -> Option<&str> {
@@ -148,12 +175,16 @@ impl Book {
 
     pub fn correct(&mut self) {
         if self.correction.take().is_none() && self.rejected().is_some() {
-            self.correction = self.pending.as_ref().map(|p| p.draft.clone());
+            if self.pending.as_ref().is_some_and(|p| p.draft.link.is_some()) {
+                self.handoff = self.pending.take().map(|p| p.draft);
+            } else {
+                self.correction = self.pending.as_ref().map(|p| p.draft.clone());
+            }
         }
     }
 
     pub fn recall(&mut self, previous: bool) {
-        if self.correction.is_some() || self.history.is_empty() {
+        if self.handoff.is_some() || self.correction.is_some() || self.history.is_empty() {
             return;
         }
         let (i, original) = self
@@ -186,10 +217,14 @@ impl Book {
     pub fn queue(&mut self) -> Result<(), &'static str> {
         self.check_queue()?;
         self.revision += 1;
-        let draft = self.correction.take().unwrap_or_else(|| {
-            self.browsing = None;
-            std::mem::take(&mut self.draft)
-        });
+        let draft = self
+            .handoff
+            .take()
+            .or_else(|| self.correction.take())
+            .unwrap_or_else(|| {
+                self.browsing = None;
+                std::mem::take(&mut self.draft)
+            });
         self.pending = Some(Pending {
             revision: self.revision,
             draft,
@@ -211,6 +246,17 @@ impl Book {
         let caller = self.caller.clone();
         let key = format!("draft-{written}");
         let text = p.draft.text.clone();
+        if let Some(link) = p.draft.link {
+            return Some(Command::FollowUp {
+                project,
+                caller,
+                key,
+                source: link.source,
+                worker: p.draft.dispatch?.worker,
+                text,
+                verify: link.verify,
+            });
+        }
         Some(match p.draft.dispatch {
             Some(dispatch) => Command::Dispatch {
                 project,
@@ -235,6 +281,9 @@ impl Book {
             return false;
         }
         let Some(p) = self.pending.take() else { return false };
+        if p.draft.link.is_some() {
+            return true;
+        }
         self.history.push(p.draft);
         if self.history.len() > 20 {
             self.history.remove(0);
