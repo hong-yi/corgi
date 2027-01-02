@@ -5,9 +5,12 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
 ### Added
 
-- On Unix, `corgi init` installs the `corgi-lead` skill for [standalone agents](docs/user/projects.md#standalone-agents) in the current project. Codex and Claude Code can lead in place with `corgi lead brief`. Pi can also start a separate Codex or Claude Code lead with `corgi lead start`.
+- On Unix, `corgi init` installs the project’s `corgi-lead` skill for [agents you start yourself](docs/user/projects.md#standalone-agents). **New Project** already starts a fully briefed lead. Skip setup and ask for the work once.
+- Use `corgi lead status` to check your role and find existing leads, `corgi lead brief` to get instructions for the current Codex or Claude Code session, or `corgi lead start` to launch a separate lead, including from Pi.
 
 ## [1.0.0] - 2027-01-02
 

@@ -16,11 +16,11 @@ To try queuing requests and keeping a draft while the lead is busy, see [Managed
 
 The first two open the New Workspace dialog with a lead already chosen. The choice is there for each of `claude` and `codex` on this machine's `PATH`. It works in the New Window dialog too, for a lead in a workspace you have.
 
-Then ask for what you want, as you would any agent. On another machine, the agent and `hc` have to be there as well.
+**New Project** automatically starts the lead with its full brief. Ask for the work once. You don't need `corgi init` or a separate request to take the lead. On another machine, the agent and `hc` have to be there as well.
 
 ## Standalone agents
 
-On Unix you can teach an agent you start yourself how to lead a project. Run these in the project folder:
+On Unix, use `corgi init` only for sessions you start independently of New Project. Run these in the project folder:
 
 ```sh
 corgi init --dry-run
@@ -34,11 +34,13 @@ The first command previews the changes. The second installs the same skill in tw
 
 `corgi init` refuses to overwrite a custom skill at either path. It adds a short, marked hint to `AGENTS.md` and `CLAUDE.md` so the agent can find the skill when it starts. Your global settings stay untouched. corgi doesn't check for leads automatically at startup.
 
-**Start or restart the agent** in a corgi pane in that folder so it reads the hint. Use `$corgi-lead` in Codex, `/corgi-lead` in Claude Code or `/skill:corgi-lead` in Pi. For example, in Codex:
+In trusted projects, agents load skills at startup. This is confirmed for Pi. Start the agent in a corgi pane in that folder. Use `$corgi-lead` in Codex, `/corgi-lead` in Claude Code or `/skill:corgi-lead` in Pi. For example, in Codex:
 
 > `$corgi-lead` Lead here. Ask one worker to check the parser and another to check the docs. Tell me where they disagree.
 
-Codex and Claude Code can lead in the current session. Pi can explain the steps or start a separate Codex or Claude Code lead. Pi can't take the lead itself.
+**Already running Codex or Claude Code in a corgi pane?** You can keep the current session without restarting. Ask the agent to check `corgi lead status` and, if it's standalone and no lead is running, read and follow the full output of `corgi lead brief --agent codex` (or `--agent claude` for Claude Code) to lead in place.
+
+Pi can explain the steps or start a separate Codex or Claude Code lead. Pi can't take the lead itself.
 
 ### Check or start a lead
 
