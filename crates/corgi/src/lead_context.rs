@@ -1,7 +1,7 @@
-//! Read-only discovery for `corgi lead`. This is a snapshot, not a reservation. A promoted
+//! Read-only discovery for `corgi lead`. This snapshot does not reserve a lead. A promoted
 //! agent without the launch brief is visible as a lead only while it has reporting workers.
 
-use crate::model::{self, Doc, Window};
+use crate::model::{Doc, Window};
 use crate::{lead, nesting, workers};
 use anyhow::{Context as _, Result, ensure};
 use hc_proto::{Client, Terminal, Transport};
@@ -27,23 +27,18 @@ pub async fn inspect(client: &Client, cwd: &Path) -> Result<Context> {
     let terminal = std::env::var_os("HC_TERMINAL_ID")
         .map(|id| id.into_string().map_err(|_| anyhow::anyhow!("invalid HC_TERMINAL_ID")))
         .transpose()?;
-    let (list, layout) = timeout(Duration::from_secs(10), async {
+    let list: List = timeout(Duration::from_secs(10), async {
         if let Some(id) = &terminal {
             check_session(client, id).await?;
         }
-        let list: List = client
+        client
             .call_as("terminal.list", json!({}))
             .await
-            .map_err(|_| anyhow::anyhow!("could not list hc terminals"))?;
-        let layout = client
-            .doc_get(model::DOC, None)
-            .await
-            .map_err(|_| anyhow::anyhow!("could not read the Corgi layout"))?;
-        Ok::<_, anyhow::Error>((list, layout))
+            .map_err(|_| anyhow::anyhow!("could not list hc terminals"))
     })
     .await
     .context("hc lead discovery timed out")??;
-    classify(cwd, terminal, list.terminals, layout)
+    classify(cwd, terminal, list.terminals)
 }
 
 // Agent tools can run in a new Unix session. Compare core identities through the socket
@@ -73,14 +68,13 @@ fn local_id(id: &str) -> bool {
         if rest.iter().all(|b| b"0123456789bcdfghjkmnpqrstvwxyz".contains(b)))
 }
 
-fn classify(cwd: &Path, terminal: Option<String>, list: Vec<Terminal>, layout: hc_proto::Doc) -> Result<Context> {
-    let mut doc = if layout.version == 0 && layout.value.is_null() {
-        Doc::new()
-    } else {
-        serde_json::from_value(layout.value).map_err(|_| anyhow::anyhow!("invalid Corgi layout"))?
-    };
-    ensure!(doc.schema == model::SCHEMA, "unsupported Corgi layout");
+// The dedicated name is visible even before the agent reports its first status.
+fn dedicated(name: &str) -> bool {
+    name.strip_prefix("corgi-lead-")
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
 
+fn classify(cwd: &Path, terminal: Option<String>, list: Vec<Terminal>) -> Result<Context> {
     let mut live = BTreeMap::new();
     for t in list {
         if t.address.contains('/') || t.state == "finished" {
@@ -89,24 +83,24 @@ fn classify(cwd: &Path, terminal: Option<String>, list: Vec<Terminal>, layout: h
         ensure!(local_id(&t.address) && t.is_live(), "invalid local hc terminal");
         ensure!(live.insert(t.address.clone(), t).is_none(), "duplicate hc terminal");
     }
-    if let Some(id) = &terminal {
-        ensure!(live.contains_key(id), "HC_TERMINAL_ID is not a live local terminal");
-    }
+    let current = terminal
+        .as_ref()
+        .map(|id| live.get(id).context("HC_TERMINAL_ID is not a live local terminal"))
+        .transpose()?;
 
-    // Treat independent hc roots like panes for worker ownership, even before the TUI
-    // has ever opened. A child with its own pane is independent too. Never save this layout.
+    // `corgi attach` can put a worker in the layout and label it. For CLI ownership
+    // only hc roots count as panes, so attached workers still report to their root.
+    let mut roots = Doc::new();
     for (id, t) in &live {
-        if (t.parent.is_none() || nesting::is_corgi_pane(t)) && doc.locate(id).is_none() {
-            doc.add_workspace(id.clone(), t.cwd.clone(), None, Window::new(id.clone(), id.clone()));
+        if t.parent.is_none() {
+            roots.add_workspace(id.clone(), t.cwd.clone(), None, Window::new(id.clone(), id.clone()));
         }
     }
-    let workers = workers::of(&doc, &live);
+    let workers = workers::of(&roots, &live);
     let here = project(cwd)?;
     let mut leads = Vec::new();
     for (id, t) in &live {
-        // The dedicated name is visible even before the agent reports its first status.
-        let dedicated = t.name.as_deref().is_some_and(|n| n.starts_with("corgi-lead-"));
-        if doc.locate(id).is_none() || !(dedicated || lead::leads(t, &workers, id)) {
+        if t.parent.is_some() || !(t.name.as_deref().is_some_and(dedicated) || lead::leads(t, &workers, id)) {
             continue;
         }
         let dir = t
@@ -124,11 +118,11 @@ fn classify(cwd: &Path, terminal: Option<String>, list: Vec<Terminal>, layout: h
             );
         }
     }
-    let role = match &terminal {
+    let role = match current {
         None => "outside",
         // Even an orphan or a child that hasn't reported status yet must not start a lead.
-        Some(id) if doc.locate(id).is_none() => "worker",
-        Some(id) if leads.contains(id) => "lead",
+        Some(t) if t.parent.is_some() => "worker",
+        Some(t) if leads.contains(&t.address) => "lead",
         Some(_) => "standalone",
     };
     Ok(Context {
@@ -178,14 +172,8 @@ pub(crate) fn project(dir: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model;
     use std::fs;
-
-    fn empty() -> hc_proto::Doc {
-        hc_proto::Doc {
-            version: 0,
-            value: json!(null),
-        }
-    }
 
     fn agent(dir: &Path, id: &str, parent: Option<&str>) -> Terminal {
         Terminal {
@@ -229,14 +217,14 @@ mod tests {
         shell.status = None;
         let mut starting = agent(here, "t5", None);
         starting.status = None;
-        starting.name = Some("corgi-lead-example".into());
+        starting.name = Some("corgi-lead-0123456789abcdef".into());
         let list = vec![lead(here, "t1b"), moved, gone, shell, starting, lead(here, "vps/t7")];
-        let ctx = classify(here, None, list.clone(), empty()).unwrap();
+        let ctx = classify(here, None, list.clone()).unwrap();
         assert_eq!(
             serde_json::to_value(ctx).unwrap(),
             json!({"role":"outside","terminal":null,"leads":["t1b","t5"]})
         );
-        let ctx = classify(here, Some("t1b".into()), list, empty()).unwrap();
+        let ctx = classify(here, Some("t1b".into()), list).unwrap();
         assert_eq!(
             serde_json::to_value(ctx).unwrap(),
             json!({"role":"lead","terminal":"t1b","leads":["t1b","t5"]})
@@ -250,7 +238,7 @@ mod tests {
         let mut child = agent(here, "t2", Some("t1"));
         child.status = None;
         let mut list = vec![agent(here, "t1", None), child, agent(here, "t3", Some("t2"))];
-        let check = |id: &str, list: &[Terminal]| classify(here, Some(id.into()), list.to_vec(), empty()).unwrap();
+        let check = |id: &str, list: &[Terminal]| classify(here, Some(id.into()), list.to_vec()).unwrap();
         assert_eq!(check("t1", &list).role, "lead");
         assert_eq!(check("t2", &list).role, "worker");
         assert_eq!(check("t3", &list).leads, ["t1"]);
@@ -260,28 +248,56 @@ mod tests {
     }
 
     #[test]
-    fn children_with_panes_are_independent_but_orphans_and_unplaced_children_are_workers() {
+    fn attaching_a_reporting_child_preserves_worker_and_lead_roles() {
         let dir = tempfile::tempdir().unwrap();
         let here = dir.path();
-        let mut doc = Doc::new();
-        doc.add_workspace("s1".into(), String::new(), None, Window::new("w1".into(), "t2".into()));
-        let layout = hc_proto::Doc {
-            version: 1,
-            value: json!(doc),
-        };
-        let mut labeled = agent(here, "t3", Some("t1"));
-        labeled.labels.insert(model::L_WORKSPACE.into(), "s1".into());
-        let mut orphan = lead(here, "t4");
-        orphan.parent = Some("t9".into());
-        let list = vec![agent(here, "t1", None), agent(here, "t2", Some("t1")), labeled, orphan];
-        for (id, role) in [
-            ("t1", "standalone"),
-            ("t2", "standalone"),
-            ("t3", "standalone"),
-            ("t4", "worker"),
-        ] {
-            let ctx = classify(here, Some(id.into()), list.clone(), layout.clone()).unwrap();
+        let mut child = agent(here, "t2", Some("t1"));
+        child.labels.insert(model::L_WORKSPACE.into(), "s1".into());
+        child.labels.insert(model::L_WINDOW.into(), "w2".into());
+        let list = vec![agent(here, "t1", None), child];
+        for (id, role) in [("t1", "lead"), ("t2", "worker")] {
+            let ctx = classify(here, Some(id.into()), list.clone()).unwrap();
             assert_eq!(ctx.role, role);
+            assert_eq!(ctx.leads, ["t1"]);
+        }
+    }
+
+    #[test]
+    fn children_cannot_lead_even_with_a_brief_or_dedicated_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path();
+        let mut root = agent(here, "t1", None);
+        root.labels.insert(model::L_WORKSPACE.into(), "s1".into());
+        let mut child = lead(here, "t2");
+        child.parent = Some("t9".into());
+        child.labels.insert(model::L_WORKSPACE.into(), "s1".into());
+        let mut named = agent(here, "t3", Some("t1"));
+        named.name = Some("corgi-lead-0123456789abcdef".into());
+        named.status = None;
+        let list = vec![root, child, named];
+        for (id, role) in [("t1", "standalone"), ("t2", "worker"), ("t3", "worker")] {
+            let ctx = classify(here, Some(id.into()), list.clone()).unwrap();
+            assert_eq!(ctx.role, role);
+            assert!(ctx.leads.is_empty());
+        }
+    }
+
+    #[test]
+    fn only_the_exact_dedicated_name_counts_before_status_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "corgi-lead-notes",
+            "corgi-lead-0123456789abcde",
+            "corgi-lead-0123456789abcdef0",
+            "corgi-lead-0123456789abcdeF",
+            "corgi-lead-0123456789abcdeg",
+            "other-lead-0123456789abcdef",
+        ] {
+            let mut t = agent(dir.path(), "t1", None);
+            t.status = None;
+            t.name = Some(name.into());
+            let ctx = classify(dir.path(), Some("t1".into()), vec![t]).unwrap();
+            assert_eq!(ctx.role, "standalone", "{name}");
             assert!(ctx.leads.is_empty());
         }
     }
@@ -293,25 +309,12 @@ mod tests {
         let mut ended = agent(here, "t1", None);
         ended.state = "finished".into();
         for id in ["t1", "t2", "", "vps/t1"] {
-            assert!(
-                classify(
-                    here,
-                    Some(id.into()),
-                    vec![ended.clone(), lead(here, "vps/t1")],
-                    empty()
-                )
-                .is_err()
-            );
+            assert!(classify(here, Some(id.into()), vec![ended.clone(), lead(here, "vps/t1")]).is_err());
         }
-        let bad = hc_proto::Doc {
-            version: 1,
-            value: json!({}),
-        };
-        assert!(classify(here, None, vec![], bad).is_err());
         assert!(serde_json::from_value::<List>(json!({})).is_err());
         let t = agent(here, "t1", None);
-        assert!(classify(here, None, vec![t.clone(), t], empty()).is_err());
-        assert!(classify(here, None, vec![lead(&here.join("missing"), "t1")], empty()).is_err());
+        assert!(classify(here, None, vec![t.clone(), t]).is_err());
+        assert!(classify(here, None, vec![lead(&here.join("missing"), "t1")]).is_err());
     }
 
     #[test]
@@ -351,7 +354,7 @@ mod tests {
         fs::create_dir(&sub).unwrap();
         let alias = here.join("alias");
         std::os::unix::fs::symlink(&sub, &alias).unwrap();
-        let ctx = classify(&alias, None, vec![lead(&root, "t1")], empty()).unwrap();
+        let ctx = classify(&alias, None, vec![lead(&root, "t1")]).unwrap();
         assert_eq!(ctx.leads, ["t1"]);
         fs::create_dir(sub.join(".git")).unwrap();
         assert_ne!(project(&root).unwrap(), project(&alias).unwrap());
