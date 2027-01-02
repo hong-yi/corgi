@@ -111,6 +111,17 @@ C-b d     detach: corgi exits, everything keeps running
 
 Run `corgi` again to come back. [Your first session](docs/user/first-session.md) walks through it.
 
+## Ask a standalone agent to lead
+
+On Unix, run `corgi init --dry-run` in the project folder to preview the changes, then `corgi init`
+to install the `corgi-lead` skill and a short hint in `AGENTS.md` and `CLAUDE.md`.
+Start or restart Codex or Claude Code in a corgi pane there and ask it:
+
+> Use corgi-lead to lead this session. Have two workers review the API and the CLI separately, then summarize the risks.
+
+Pi can help you start a separate Codex or Claude Code lead. It can't lead the session itself.
+See [standalone agents](docs/user/projects.md#standalone-agents) for the commands and how to remove the skill.
+
 ## Queue work while you type
 
 Ordinary startup launches no managed supervisor or provider. Open the [managed composer](docs/user/projects.md#managed-projects)

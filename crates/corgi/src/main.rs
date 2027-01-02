@@ -15,12 +15,18 @@ mod folders;
 mod form;
 mod hold;
 mod host_notify;
+#[cfg(unix)]
+mod init;
 mod input;
 mod keyhints;
 mod keylist;
 mod keys;
 mod layout;
 mod lead;
+#[cfg(unix)]
+mod lead_context;
+#[cfg(unix)]
+mod lead_launch;
 mod logging;
 mod machines;
 mod menu;
@@ -74,6 +80,13 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// Install the corgi-lead skill and hints in the current project.
+    #[cfg(unix)]
+    Init(init::Args),
+    /// Check this terminal's role, print a lead brief or start a lead.
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Lead(lead_launch::Action),
     /// Manage local projects and jobs. Replies and errors are JSON.
     #[cfg(unix)]
     #[command(subcommand)]
@@ -139,6 +152,32 @@ fn default_config_requires_no_subcommand() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn init_and_lead_commands() {
+    let parse = |args: &[&str]| Cli::try_parse_from(args).and_then(Cli::validate).map(|cli| cli.command);
+    assert!(matches!(parse(&["corgi", "init"]), Ok(Some(Command::Init(_)))));
+    assert!(matches!(
+        parse(&["corgi", "init", "--dry-run"]),
+        Ok(Some(Command::Init(_)))
+    ));
+    assert!(matches!(
+        parse(&["corgi", "lead", "status"]),
+        Ok(Some(Command::Lead(_)))
+    ));
+    assert!(parse(&["corgi", "lead"]).is_err());
+    for action in ["brief", "start"] {
+        for agent in ["codex", "claude"] {
+            assert!(matches!(
+                parse(&["corgi", "lead", action, "--agent", agent]),
+                Ok(Some(Command::Lead(_)))
+            ));
+        }
+        assert!(parse(&["corgi", "lead", action]).is_err());
+        assert!(parse(&["corgi", "lead", action, "--agent", "pi"]).is_err());
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::try_parse().and_then(Cli::validate).unwrap_or_else(|e| {
         #[cfg(unix)]
@@ -177,6 +216,10 @@ fn main() -> anyhow::Result<()> {
         let to = cli.config.clone().unwrap_or_else(config::default_path);
         return run_migrate(from.clone(), &to, *print, *force);
     }
+    #[cfg(unix)]
+    if let Some(Command::Init(args)) = cli.command {
+        return init::run(args);
+    }
     if let Some(Command::Doctor) = cli.command {
         return doctor::run(&cli.session, cli.socket.as_deref());
     }
@@ -188,8 +231,10 @@ fn main() -> anyhow::Result<()> {
         None => hc_proto::Transport::hc(Some(&cli.session)),
     };
     #[cfg(unix)]
-    if let Some(Command::Task(action)) = cli.command {
-        return task::run(&transport, action);
+    match cli.command {
+        Some(Command::Lead(action)) => return lead_launch::run(action, &transport, cli.config.as_deref()),
+        Some(Command::Task(action)) => return task::run(&transport, action),
+        _ => {}
     }
     let log = logging::init()?;
     tracing::info!(pid = std::process::id(), session = %cli.session, socket = ?cli.socket, config = ?cli.config, "corgi starting");
