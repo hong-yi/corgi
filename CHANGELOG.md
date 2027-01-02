@@ -17,6 +17,7 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ### Changed
 
+- Building corgi from source now requires Rust 1.89 or newer.
 - `corgi task providers` reports real providers unavailable outside macOS. A matching CLI version reports `login_checked: false`. Login and quota remain unverified.
 - A [worker patch lease](docs/user/worktrees.md#managed-worker-patches) blocks removal in corgi's local worktree dialog, even after a manual Git unlock. It does not prevent edits or external deletion. `corgi task worktree --release` retains the files and branch.
 - New Claude Code and Codex leads are instructed to resolve [review guidance](docs/user/projects.md#trusted-reviews) from trusted sources and keep agents outside PR checkouts.
@@ -26,6 +27,7 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ### Fixed
 
+- The task store now bundles SQLite 3.54.1 to fix [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html).
 - Dialogs: New Window for a workspace on another machine, and a new worktree's Path there, no longer complete to this machine's folders.
 - Dialogs: a paste goes into the field you're in, not to the pane behind the dialog, where a shell could run it. The chooser, the key list, menus and the worktrees and machines dialogs ignore a paste instead of passing it to the pane.
 

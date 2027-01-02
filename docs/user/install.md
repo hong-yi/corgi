@@ -75,7 +75,7 @@ To update, download the new release and do the same.
 
 You need:
 
-- Rust stable, 1.88 or newer (the repository's `rust-toolchain.toml` picks stable for you with rustup)
+- Rust stable, 1.89 or newer (the repository's `rust-toolchain.toml` picks stable for you with rustup)
 - libclang: Xcode or the Command Line Tools on macOS, `libclang-dev` on Linux
 - `git`, `curl`, `python3` and `shasum`, for the bootstrap script
 

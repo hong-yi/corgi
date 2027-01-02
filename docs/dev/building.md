@@ -4,8 +4,7 @@ The toolchain, the pinned Zig and Ghostty that `corgi-vt` builds from, the `just
 
 ## What you need
 
-- Rust stable with `rustfmt` and `clippy` (`rust-toolchain.toml`); the workspace's `rust-version` is 1.88 and its
-  edition 2024.
+- Rust stable 1.89 or newer with `rustfmt` and `clippy` (`rust-toolchain.toml`). The workspace uses the 2024 edition.
 - libclang, for bindgen: the Xcode Command Line Tools on macOS, `libclang-dev` on Linux.
 - `curl`, `python3`, `tar`, `shasum` and `git`, for `scripts/bootstrap.sh`.
 - `just`, for the recipes (optional: each is one cargo command).

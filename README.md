@@ -265,7 +265,7 @@ What changed: [the changelog](CHANGELOG.md). corgi is licensed under the [MIT Li
 
 ## Build
 
-Needs Rust stable (1.88 or newer), libclang (Xcode / Command Line Tools on macOS, `libclang-dev` on Linux),
+Needs Rust stable (1.89 or newer), libclang (Xcode / Command Line Tools on macOS, `libclang-dev` on Linux),
 git, curl and python3.
 
 ```sh
