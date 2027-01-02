@@ -127,7 +127,9 @@ fn command(prog: &Path, args: &[&str]) -> Command {
 fn reader(mut out: impl Read + Send + 'static, keep: usize) -> mpsc::Receiver<(Vec<u8>, bool)> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let (mut buf, mut cut) = (Vec::new(), false);
+        // All the room at once, which costs nothing until it's used. Grown bit by bit, each
+        // image read took megabytes more of macOS's allocator, and never gave them back.
+        let (mut buf, mut cut) = (Vec::with_capacity(keep), false);
         let mut chunk = [0u8; 8192];
         loop {
             match out.read(&mut chunk) {
