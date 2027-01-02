@@ -19,6 +19,18 @@ fn hc_bin() -> OsString {
     std::env::var_os("HC_BIN").unwrap_or_else(|| "hc".into())
 }
 
+/// Write a program for a test to have run. A process of its own writes it: a program another test
+/// starts while this one has the file open for writing would have it open too, for a moment, and
+/// Linux doesn't run a file that's being written ("Text file busy").
+fn script(path: &std::path::Path, text: &str) {
+    let wrote = Command::new("/bin/sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .args([path.as_os_str(), text.as_ref()])
+        .status()
+        .unwrap();
+    assert!(wrote.success());
+}
+
 /// An isolated core: own session, state and config, short paths (unix socket limit).
 struct Core {
     dir: PathBuf,
@@ -42,14 +54,10 @@ impl Core {
         // shells as login shells, which take the system's prompt (with the host name in it: long
         // on CI machines, where it wraps in narrow panes). Commands (`-c …`) pass through.
         let sh = dir.join("sh");
-        std::fs::write(
+        script(
             &sh,
             "#!/bin/sh\nPS1='$ '; export PS1\nfor a; do shift; case \"$a\" in -l|--login) ;; *) set -- \"$@\" \"$a\" ;; esac; done\nexec /bin/sh \"$@\"\n",
-        )
-        .unwrap();
-        let mut perm = std::fs::metadata(&sh).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o755);
-        std::fs::set_permissions(&sh, perm).unwrap();
+        );
         Some(Core { dir, id: id.into() })
     }
 
@@ -2708,9 +2716,9 @@ fn fake_agents(core: &Core) -> String {
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["claude", "codex"] {
         let f = bin.join(name);
-        std::fs::write(
+        script(
             &f,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '\\033]7501;state=working:app=fake-{name}\\033\\\\'\n\
                  printf '%s' \"$2\" > \"$XDG_STATE_HOME/{name}-brief\"\n\
                  echo \"{name} told $(printf '%s' \"$2\" | head -c 23)\"\n\
@@ -2718,9 +2726,7 @@ fn fake_agents(core: &Core) -> String {
                  echo \"personas: $(ls \"$4/agents\" 2>/dev/null | wc -l | tr -d ' ')\"\nread x\n\
                  printf '\\033]7501;state=clear\\033\\\\'\n"
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        );
     }
     format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
 }
@@ -3430,7 +3436,7 @@ fn images_are_put_beside_the_terminal_and_their_path_pasted() {
 const HALVES: &[u8] = include_bytes!("fixtures/halves.png");
 
 /// Programs in a folder of a test's own, and a PATH with it, `hc` and the system's: whatever
-/// chafa and viu this machine has aren't on it.
+/// chafa and viu this machine has aren't on it, also where they're among the system's.
 struct Bin(PathBuf);
 
 impl Bin {
@@ -3444,8 +3450,7 @@ impl Bin {
     fn add(&self, name: &str, body: &str) -> &Bin {
         let (p, runs) = (self.0.join(name), self.0.join(format!("{name}.runs")));
         let _ = std::fs::remove_file(&p);
-        std::fs::write(&p, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display())).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        script(&p, &format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display()));
         self
     }
 
@@ -3456,7 +3461,32 @@ impl Bin {
 
     fn path(&self) -> String {
         let hc = which(&hc_bin().to_string_lossy()).expect("hc is installed");
-        format!("{}:{}:/usr/bin:/bin", self.0.display(), hc.parent().unwrap().display())
+        let mut all = vec![self.0.clone()];
+        for (n, dir) in [hc.parent().unwrap(), "/usr/bin".as_ref(), "/bin".as_ref()]
+            .into_iter()
+            .enumerate()
+        {
+            all.push(self.without_renderers(dir, n));
+        }
+        std::env::join_paths(all).unwrap().into_string().unwrap()
+    }
+
+    /// `dir`, or if a real renderer is in it (Linux packages put theirs in /usr/bin), a folder of
+    /// links to everything else there.
+    fn without_renderers(&self, dir: &std::path::Path, n: usize) -> PathBuf {
+        const REAL: [&str; 2] = ["chafa", "viu"];
+        if !REAL.iter().any(|t| dir.join(t).exists()) {
+            return dir.into();
+        }
+        let links = self.0.with_file_name(format!("bin{n}"));
+        if std::fs::create_dir(&links).is_ok() {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if !REAL.iter().any(|t| e.file_name() == *t) {
+                    std::os::unix::fs::symlink(e.path(), links.join(e.file_name())).unwrap();
+                }
+            }
+        }
+        links
     }
 }
 
@@ -3575,15 +3605,20 @@ fn an_image_is_shown_over_everything() {
     h.typ("\r");
     h.wait_for(&format!("img-{}-", PNG.len()), 10);
 
-    // Resized, step by step: drawn again once, for where it ended.
+    // Resized, step by step: drawn again for where it ended, then no more. That steps close
+    // together are drawn once is checked in `preview.rs`, with a clock: a slow machine may take
+    // longer between them than corgi waits, and draw some of those on the way.
     let before = bin.runs("chafa").len();
     for w in [95, 90, 85, 80] {
         h.resize(w, 24);
         std::thread::sleep(Duration::from_millis(30));
     }
     h.wait_for("-74x20", 10);
+    let drawn = bin.runs("chafa").split_off(before);
+    assert!((1..=4).contains(&drawn.len()), "at most once a size: {drawn:#?}");
+    assert!(drawn.last().unwrap().contains("--size=74x20 "), "{drawn:#?}");
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(bin.runs("chafa").len(), before + 1, "{:#?}", bin.runs("chafa"));
+    assert_eq!(bin.runs("chafa").split_off(before), drawn, "then it's quiet");
     h.typ("q");
     gone(&h, "img-");
 

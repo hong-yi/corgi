@@ -208,10 +208,14 @@ mod tests {
     use ratatui::style::Color;
 
     fn rows(v: &mut View, w: u16, h: u16) -> (Vec<String>, Buffer) {
+        rows_at(v, w, h, Instant::now())
+    }
+
+    fn rows_at(v: &mut View, w: u16, h: u16, now: Instant) -> (Vec<String>, Buffer) {
         let area = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(area);
         let t = crate::theme::builtin("terminal").unwrap();
-        v.render(area, Instant::now(), &mut buf, &t);
+        v.render(area, now, &mut buf, &t);
         let text = (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>());
         (text.map(|l| l.trim_end().to_string()).collect(), buf)
     }
@@ -268,15 +272,28 @@ mod tests {
             drawing: Drawing::read(b"x", v.room),
             about: String::new(),
         };
-        rows(&mut v, 80, 24);
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        rows_at(&mut v, 80, 24, at(0));
         assert_eq!(v.deadline(), None, "the size it was opened at");
-        rows(&mut v, 70, 24);
-        let first = v.deadline().unwrap();
-        rows(&mut v, 60, 24);
-        let second = v.deadline().unwrap();
-        assert!(second >= first && v.room == (54, 20));
-        assert!(!v.due(second - Duration::from_millis(1)), "not yet");
-        assert!(v.due(second) && !v.due(second), "once");
+        // A corner dragged, a step every 30 ms: nothing is due until the last has settled.
+        for (ms, w) in [(1000, 95), (1030, 90), (1060, 85), (1090, 80)] {
+            assert!(!v.due(at(ms)), "{ms}");
+            rows_at(&mut v, w, 30, at(ms));
+            assert_eq!(v.deadline(), Some(at(ms) + SETTLE));
+        }
+        // Drawn meanwhile for something else, at the same size: that doesn't put it off.
+        rows_at(&mut v, 80, 30, at(1200));
+        assert!(!v.due(at(1239)), "not yet");
+        assert!(v.due(at(1240)) && !v.due(at(1240)), "once");
+        assert_eq!((v.room, v.deadline()), ((74, 26), None), "for where it ended");
+        rows_at(&mut v, 80, 30, at(2000));
+        assert_eq!(v.deadline(), None, "and then it's quiet");
+        // Steps further apart than that are each drawn.
+        for (ms, w) in [(3000, 70), (3200, 60)] {
+            rows_at(&mut v, w, 24, at(ms));
+            assert!(v.due(at(ms) + SETTLE), "{ms}");
+        }
         // Not while it's on its way, nor after it failed.
         for (source, shown) in [
             (Source::Coming, Shown::Nothing),

@@ -252,7 +252,7 @@ mod tests {
     }
 
     fn with(prog: &str, args: &[&str], input: Input, cancel: &Cancel) -> Result<Output, Failed> {
-        run_with(Path::new(prog), args, input, Duration::from_secs(5), 1 << 20, cancel)
+        run_with(Path::new(prog), args, input, Duration::from_secs(25), 1 << 20, cancel)
     }
 
     #[test]
@@ -295,6 +295,7 @@ mod tests {
             Err(Failed::Cancelled),
             "and nothing more is started"
         );
-        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        // Well before the deadline, which would have ended it too.
+        assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
     }
 }

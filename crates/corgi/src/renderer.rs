@@ -199,7 +199,6 @@ pub fn draw(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -220,12 +219,19 @@ mod tests {
             Bin(dir)
         }
 
-        /// A shell script, which also counts its runs in `<name>.runs`.
+        /// A shell script, which also counts its runs in `<name>.runs`. A process of its own writes
+        /// it: a program another test starts while this one has the script open for writing would
+        /// have it open too, for a moment, and Linux doesn't run a file that's being written.
         fn add(&self, name: &str, body: &str) -> &Bin {
             let p = self.0.join(name);
             let runs = self.0.join(format!("{name}.runs"));
-            std::fs::write(&p, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display())).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let text = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display());
+            let wrote = std::process::Command::new("/bin/sh")
+                .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .args([p.as_os_str(), OsStr::new(&text)])
+                .status()
+                .unwrap();
+            assert!(wrote.success());
             self
         }
 
@@ -340,10 +346,11 @@ mod tests {
         );
         let t = Instant::now();
         assert_eq!(bin.draw(None).unwrap_err(), "chafa took too long");
-        assert!(t.elapsed() < DEADLINE + Duration::from_secs(2), "{:?}", t.elapsed());
+        // However slow the machine, long before the child would have ended by itself.
+        assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
         assert!(bin.runs("viu").is_empty());
         let pid = std::fs::read_to_string(bin.0.join("pid")).unwrap();
-        let end = Instant::now() + Duration::from_secs(2);
+        let end = Instant::now() + Duration::from_secs(5);
         while std::process::Command::new("kill")
             .args(["-0", pid.trim()])
             .output()
