@@ -32,7 +32,7 @@ The first command previews the changes. The second installs the same skill in tw
 - `.agents/skills/corgi-lead/SKILL.md` for Codex and Pi
 - `.claude/skills/corgi-lead/SKILL.md` for Claude Code
 
-It adds a short, marked hint to `AGENTS.md` and `CLAUDE.md` so the agent can find the skill when it starts. Your global settings stay untouched. corgi doesn't check for leads automatically at startup.
+`corgi init` refuses to overwrite a custom skill at either path. It adds a short, marked hint to `AGENTS.md` and `CLAUDE.md` so the agent can find the skill when it starts. Your global settings stay untouched. corgi doesn't check for leads automatically at startup.
 
 **Start or restart the agent** in a corgi pane in that folder so it reads the hint. Use `$corgi-lead` in Codex, `/corgi-lead` in Claude Code or `/skill:corgi-lead` in Pi. For example, in Codex:
 
@@ -42,7 +42,7 @@ Codex and Claude Code can lead in the current session. Pi can explain the steps 
 
 ### Check or start a lead
 
-Run `corgi lead status` in the project folder to see the current role, terminal ID and live lead IDs for this project, including your own if you're the lead. The JSON omits prompts and command lines. For example:
+Run `corgi lead status` in the project folder to see the current role, terminal ID and live lead IDs for this project, including your own if you're the lead. Linked Git worktrees share the same lead list. Viewing a worker leaves its role unchanged. The JSON omits prompts and command lines. For example:
 
 ```json
 {"role":"standalone","terminal":"t7","leads":[]}
@@ -51,9 +51,12 @@ Run `corgi lead status` in the project folder to see the current role, terminal 
 - **Lead here.** `corgi lead brief --agent codex` prints guidance for the current agent. Reading the brief alone leaves a standalone session's role unchanged. The session appears as a lead while it has workers. A standalone agent or an existing lead can read the brief if there's no other lead in the project.
 - **Start a separate lead.** `corgi lead start --agent claude` starts an independent lead through `hc` if the project has none. It prints the terminal ID and how to attach. This also works outside corgi, where status reports `outside` when `HC_TERMINAL_ID` is unset.
 
-Both commands accept `--agent codex` or `--agent claude`. Both stop if the caller is a worker or corgi can't determine the role or find out which leads are running.
+Never run `start` just for guidance. Use `brief` instead. Both commands accept `--agent codex` or `--agent claude`. Both stop if the caller is a worker or corgi can't determine the role or find out which leads are running.
 
-To join a new or existing lead, open a **separate shell** outside corgi to avoid nesting. Run `hc attach t9`, replacing `t9` with the lead's terminal ID. A separate session doesn't inherit the original conversation, so give the new lead your request and any context it needs.
+To attach, open a **separate shell outside corgi**. Terminal IDs are local to one core.
+
+- **Existing lead.** On the default core, run `corgi attach t9`, replacing `t9` with the lead ID. For another core, keep the same selector before `attach`, as in `corgi --session NAME attach t9` or `corgi --socket PATH attach t9`.
+- **New lead.** Run the exact attach command printed by `corgi lead start`. Give the lead your request and context because the new session has no conversation history.
 
 To remove the setup, delete the two installed `SKILL.md` files and only the marked corgi hints in `AGENTS.md` and `CLAUDE.md`. Restart the agent to pick up the change.
 
