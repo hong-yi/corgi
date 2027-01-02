@@ -314,6 +314,18 @@ impl Vt {
                 "set userdata",
                 sys::ghostty_terminal_set(vt.term, sys::GHOSTTY_TERMINAL_OPT_USERDATA, ud.cast()),
             )?;
+            // Only cells are read from here, so an image a program sends is never shown. Without
+            // room for any, the emulator doesn't say it can take them: a program that asks gets
+            // no answer, and draws some other way.
+            let images: u64 = 0;
+            check(
+                "turn images off",
+                sys::ghostty_terminal_set(
+                    vt.term,
+                    sys::GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+                    (&raw const images).cast(),
+                ),
+            )?;
             let write: sys::GhosttyTerminalWritePtyFn = Some(on_write);
             let bell: sys::GhosttyTerminalBellFn = Some(on_bell);
             let title: sys::GhosttyTerminalTitleChangedFn = Some(on_title);
@@ -880,6 +892,23 @@ mod tests {
         assert_eq!(f.cell(0, 0).bg, Some(Rgb(255, 0, 0)));
         assert_eq!(f.cell(1, 0).bg, Some(Rgb(1, 2, 3)));
         assert_eq!(f.cell(2, 0).bg, None);
+    }
+
+    /// Images aren't shown, so a program that asks whether they can be isn't told yes, on either
+    /// screen and after a reset; what it asks next is still answered.
+    #[test]
+    fn claims_no_images() {
+        let mut vt = Vt::new(40, 5).unwrap();
+        for before in ["", "\x1b[?1049h", "\x1b[?1049l", "\x1bc"] {
+            vt.write(before.as_bytes());
+            vt.take_replies();
+            vt.write(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
+            let r = String::from_utf8(vt.take_replies()).unwrap();
+            assert!(!r.contains("\x1b_G"), "after {before:?}: {r:?}");
+            assert!(r.starts_with("\x1b[?"), "after {before:?}: {r:?}");
+        }
+        vt.write(b"\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\ok");
+        assert_eq!(vt.take_replies(), b"", "nor one it sends anyway");
     }
 
     #[test]
