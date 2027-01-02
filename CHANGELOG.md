@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [1.1.1] - 2027-01-02
+
 ### Fixed
 
 - Codex workers now appear under their lead before their first status report, so you can open them to answer a folder trust prompt.
