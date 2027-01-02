@@ -395,6 +395,14 @@ impl App {
                 self.paste_clipboard_image();
                 return;
             }
+            Action::ViewImage { path: None, ask: true } => {
+                self.prompt("image file (none: the clipboard)", String::new(), Then::ViewImage);
+                return;
+            }
+            Action::ViewImage { path, .. } => {
+                self.view_image(path);
+                return;
+            }
             Action::ChooseWorktree => {
                 self.choose_worktree();
                 return;

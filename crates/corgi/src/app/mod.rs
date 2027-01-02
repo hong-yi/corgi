@@ -156,6 +156,8 @@ pub enum Msg {
     Machine(machines::Done),
     /// An image was put beside a pane's terminal (where it landed), or not (why).
     ImagePut(String, Result<String, String>),
+    /// What came of an image preview's job (its number).
+    Image(u64, image::Update),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,6 +190,8 @@ enum Mode {
     Copy(Box<crate::copy::Copy>, String),
     /// A popup has the keys.
     Popup,
+    /// An image over everything (`view-image`).
+    Image(Box<crate::preview::View>),
     /// The Worktrees dialog.
     Worktrees(Box<worktrees::Shown>),
     /// The Machines dialog.
@@ -216,6 +220,8 @@ enum Then {
     Confirm(Box<Action>),
     /// The `:` prompt: run what's typed, put into `template`'s `%%` if there is one.
     Command { template: Option<String> },
+    /// Show the image in this file, or the clipboard's.
+    ViewImage,
 }
 
 pub struct Options {
@@ -329,6 +335,10 @@ struct App {
     grab: Option<String>,
     /// An image paste is on its way to core.
     uploading: bool,
+    /// How many jobs image previews have had: each one's number.
+    image_jobs: u64,
+    /// What drew the last one.
+    image_tool: Option<crate::renderer::Tool>,
     /// Core's other machines and their lines (polled: core sends no event when one drops).
     machines: Vec<crate::machines::Machine>,
     /// This machine's name, for its group in the tree.
@@ -444,6 +454,8 @@ async fn main(mut opts: Options) -> anyhow::Result<bool> {
         last_click: None,
         grab: None,
         uploading: false,
+        image_jobs: 0,
+        image_tool: None,
     };
     app.fit_width();
     app.start_usage();
@@ -502,6 +514,10 @@ async fn main(mut opts: Options) -> anyhow::Result<bool> {
         if let Some(d) = app.toasts.deadline() {
             wait = wait.min(d.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
         }
+        // An image preview is drawn again once the window keeps its new size.
+        if let Some(d) = app.image_deadline() {
+            wait = wait.min(d.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+        }
         // A worktree's name follows its agent's task once the title has held still.
         let ripens = app.tasks.values().filter_map(|t| t.ripens(now)).min();
         if let Some(d) = ripens {
@@ -554,6 +570,7 @@ async fn main(mut opts: Options) -> anyhow::Result<bool> {
         for p in app.panes.values_mut() {
             dirty |= p.settle(Instant::now())?;
         }
+        app.image_settled(Instant::now());
         // A message past its time goes, wherever it's shown (the tab bar, the narrow header).
         if note_until.is_some_and(|d| Instant::now() >= d) {
             app.note = None;
@@ -776,6 +793,7 @@ impl App {
             Msg::Machines(list) => self.machines_arrived(list),
             Msg::Machine(done) => self.machine_done(done),
             Msg::ImagePut(addr, r) => self.image_put(addr, r),
+            Msg::Image(job, update) => return Ok(self.image_update(job, update)),
             Msg::Worktrees(r, folder, machine) => self.worktrees_listed(r, folder, machine),
             Msg::Silent => {
                 tracing::warn!("no events or heartbeat for {SILENCE:?}; dropping the connection");
@@ -1675,6 +1693,7 @@ impl App {
                 Mode::Prompt(p) => p.text.push_str(text.lines().next().unwrap_or("")),
                 Mode::Managed(page) => self.managed.paste(*page, &text),
                 Mode::Popup => self.popup_paste(&text),
+                Mode::Image(_) => self.image_paste(&text),
                 Mode::Dialog(_) => self.dialog_paste(&text),
                 // These cover the panes, and have no use for it.
                 Mode::Chooser(_) | Mode::Keys(_) | Mode::Menu(..) | Mode::Worktrees(_) | Mode::Machines(_) => {}
@@ -1687,7 +1706,7 @@ impl App {
                 self.focus_known = true;
                 self.sync();
             }
-            Event::Mouse(_) if matches!(self.mode, Mode::Managed(_)) => {}
+            Event::Mouse(_) if matches!(self.mode, Mode::Managed(_) | Mode::Image(_)) => {}
             Event::Mouse(m) => {
                 let at = ratatui::layout::Position::new(m.column, m.row);
                 // A program that asked for the mouse gets it (Shift held: corgi's).
@@ -1770,6 +1789,7 @@ mod copymode;
 mod dialogs;
 mod draw;
 mod folders;
+mod image;
 mod keyboard;
 mod machines;
 mod managed;

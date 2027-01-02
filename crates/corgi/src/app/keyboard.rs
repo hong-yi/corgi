@@ -15,6 +15,7 @@ impl App {
             Mode::Dialog(d) => self.dialog_key(d, k),
             Mode::Copy(c, pane) => self.copy_key(c, pane, k),
             Mode::Popup => self.popup_key(k),
+            Mode::Image(v) => self.image_key(v, k),
             Mode::Worktrees(sh) => self.worktrees_key(sh, k),
             Mode::Machines(v) => self.machines_key(v, k),
             Mode::Menu(mut m, target) => match m.key(&k) {
@@ -182,6 +183,7 @@ impl App {
             KeyCode::Enter => {
                 let text = p.text.trim().to_string();
                 match p.then {
+                    Then::ViewImage => self.view_image(image::typed(&text)),
                     Then::Command { template } => {
                         if text.is_empty() {
                             return;

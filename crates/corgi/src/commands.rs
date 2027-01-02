@@ -136,6 +136,12 @@ pub enum Action {
     /// This machine's clipboard image, put beside the focused pane's terminal (on its
     /// machine), its path there pasted.
     PasteImage,
+    /// An image over everything, as coloured characters: this file (from the focused pane's
+    /// folder, on its machine), else this machine's clipboard image; `ask` (`-p`) asks which.
+    ViewImage {
+        path: Option<String>,
+        ask: bool,
+    },
     /// The current workspace's repository's git worktrees, to open, make and remove.
     ChooseWorktree,
     /// Other machines: their lines, to add, connect, rename and remove.
@@ -268,6 +274,7 @@ pub const NAMES: &[&str] = &[
     "swap-pane",
     "switch-client",
     "toggle-sidebar",
+    "view-image",
 ];
 
 /// Split a command line into words: spaces separate, quotes group, backslash escapes.
@@ -596,6 +603,13 @@ pub fn parse(line: &str) -> Result<Action, String> {
         },
         "edit-scrollback" => Action::EditScrollback,
         "paste-image" => Action::PasteImage,
+        "view-image" => {
+            let a = a("", "p")?;
+            Action::ViewImage {
+                path: a.rest_line(),
+                ask: a.has('p'),
+            }
+        }
         "choose-worktree" | "worktrees" => Action::ChooseWorktree,
         "project-compose" => Action::ProjectCompose,
         "project-inbox" => Action::ProjectInbox,
@@ -793,6 +807,21 @@ mod tests {
         assert!(parse("machine").is_err());
         assert_eq!(parse("choose-machine").unwrap(), Action::ChooseMachine);
         assert_eq!(parse("paste-image").unwrap(), Action::PasteImage);
+        let view = |line: &str| match parse(line) {
+            Ok(Action::ViewImage { path, ask }) => (path, ask),
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(view("view-image"), (None, false), "the clipboard");
+        assert_eq!(view("view-image -p"), (None, true));
+        for line in [
+            "view-image 'my shot.png'",
+            "view-image my shot.png",
+            "view-image my\\ shot.png",
+        ] {
+            assert_eq!(view(line), (Some("my shot.png".into()), false), "{line}");
+        }
+        assert_eq!(view("view-image -- -x.png"), (Some("-x.png".into()), false));
+        assert!(parse("view-image -x.png").unwrap_err().contains("unknown option"));
         assert_eq!(
             parse("send-keys -l 'C-c' Enter").unwrap(),
             Action::SendKeys(vec!["C-c".into(), "Enter".into()], true)

@@ -348,6 +348,10 @@ impl App {
                 }
             }
             Mode::Popup => {}
+            Mode::Image(_) => {
+                let Mode::Image(v) = &mut self.mode else { unreachable!() };
+                v.render(self.screen, std::time::Instant::now(), f.buffer_mut(), &theme);
+            }
             Mode::Worktrees(_) => {
                 let Mode::Worktrees(mut sh) = std::mem::replace(&mut self.mode, Mode::Normal) else {
                     unreachable!()
@@ -531,14 +535,16 @@ impl App {
             Mode::Repeat(until) if std::time::Instant::now() < *until => (m.prefix.clone(), t.mode_prefix),
             Mode::Chooser(_) => (m.choose.clone(), t.mode_dialog),
             Mode::Prompt(p) if matches!(p.then, super::Then::Confirm(_)) => (m.confirm.clone(), t.mode_dialog),
-            Mode::Prompt(p) if matches!(p.then, super::Then::Command { .. }) => (m.command.clone(), t.mode_dialog),
+            Mode::Prompt(p) if matches!(p.then, super::Then::Command { .. } | super::Then::ViewImage) => {
+                (m.command.clone(), t.mode_dialog)
+            }
             Mode::Prompt(_) => (m.rename.clone(), t.mode_dialog),
             Mode::Keys(_) => (m.keys.clone(), t.mode_dialog),
             Mode::Menu(..) => (m.menu.clone(), t.mode_dialog),
             Mode::Copy(..) => (m.copy.clone(), t.mode_prefix),
             Mode::Managed(super::managed::Page::Compose) => (m.compose.clone(), t.mode_dialog),
             Mode::Managed(_) => (m.inbox.clone(), t.mode_dialog),
-            Mode::Popup => (m.popup.clone(), t.mode_dialog),
+            Mode::Popup | Mode::Image(_) => (m.popup.clone(), t.mode_dialog),
             Mode::Worktrees(_) | Mode::Machines(_) => (m.choose.clone(), t.mode_dialog),
             Mode::Dialog(d) => {
                 use super::dialogs::Badge;

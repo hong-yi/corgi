@@ -28,6 +28,7 @@ fn pane_section() -> Section {
             ('"', "split down", "split-window -v"),
             ('z', "zoom", "resize-pane -Z"),
             ('r', "rename pane…", "rename-pane"),
+            ('v', "view image…", "view-image -p"),
             ('!', "break into its own window", "break-pane"),
             ('x', "close pane", "kill-pane"),
         ],

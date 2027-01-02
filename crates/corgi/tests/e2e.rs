@@ -3378,6 +3378,294 @@ fn images_are_put_beside_the_terminal_and_their_path_pasted() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+/// A real image: 64 x 32 pixels, red on the left and blue on the right.
+const HALVES: &[u8] = include_bytes!("fixtures/halves.png");
+
+/// Programs in a folder of a test's own, and a PATH with it, `hc` and the system's: whatever
+/// chafa and viu this machine has aren't on it.
+struct Bin(PathBuf);
+
+impl Bin {
+    fn new(core: &Core) -> Bin {
+        let dir = core.dir.join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        Bin(dir)
+    }
+
+    /// A shell script that notes its options in `<name>.runs`.
+    fn add(&self, name: &str, body: &str) -> &Bin {
+        let (p, runs) = (self.0.join(name), self.0.join(format!("{name}.runs")));
+        let _ = std::fs::remove_file(&p);
+        std::fs::write(&p, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display())).unwrap();
+        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        self
+    }
+
+    fn runs(&self, name: &str) -> Vec<String> {
+        let text = std::fs::read_to_string(self.0.join(format!("{name}.runs"))).unwrap_or_default();
+        text.lines().map(str::to_string).collect()
+    }
+
+    fn path(&self) -> String {
+        let hc = which(&hc_bin().to_string_lossy()).expect("hc is installed");
+        format!("{}:{}:/usr/bin:/bin", self.0.display(), hc.parent().unwrap().display())
+    }
+}
+
+/// Where a program is on this machine.
+fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+fn runs(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid.trim()])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+fn gone(h: &Corgi, what: &str) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while h.screen().iter().any(|l| l.contains(what)) {
+        assert!(Instant::now() < end, "{what} still up:\n{}", h.screen().join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `view-image`: a file, the clipboard, the menu, a dropped file, and a resize; nothing is looked
+/// for before, and nothing typed or printed meanwhile goes astray.
+#[test]
+fn an_image_is_shown_over_everything() {
+    let Some(core) = Core::start("vi") else { return };
+    let bin = Bin::new(&core);
+    // What it draws names the image (its size in bytes) and the room it was given, among things a
+    // terminal would act on.
+    bin.add(
+        "chafa",
+        "n=$(($(wc -c))); for a; do case $a in --size=*) s=${a#--size=};; esac; done\n\
+         printf '\\033]0;evil-title\\007\\033[2J\\033[1;1Hevil\\r\\033_Gevil-image\\033\\\\\\033[?1049l' | sed 's/Hevil/H/'\n\
+         printf '\\033[38;2;230;20;20mimg-%s-%s\\033[0m\\n' $n $s",
+    );
+    let clip = core.dir.join("clip.png");
+    std::fs::write(&clip, PNG).unwrap();
+    let dir = core.dir.join("my shots");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("it's 1.png"), HALVES).unwrap();
+    std::fs::write(dir.join("notes.png"), "# Notes").unwrap();
+    core.config(&format!(
+        "[sidebar]\nmode = \"hidden\"\n[paste]\nimage_command = \"cat {}\"\n",
+        clip.display()
+    ));
+    let mut h = Corgi::spawn_env(&core, &[("PATH", &bin.path())]);
+    h.wait_for("$", 10);
+    let pause = || std::thread::sleep(Duration::from_millis(250));
+    let real = HALVES.len();
+    let room = format!("{}x{}", COLS - 6, ROWS - 4);
+
+    // A path that's printed opens nothing, and nothing looked for a renderer.
+    h.typ(&format!("echo '{}/it'\\''s 1.png'\r", dir.display()));
+    h.typ("cd 'my shots'\r");
+    // Core says where the shell is now a moment later; the pane's title shows it.
+    h.wait_for("› my shots", 10);
+    assert!(bin.runs("chafa").is_empty());
+
+    // A file, from the pane's folder.
+    h.typ("\x02:view-image \"it's 1.png\"\r");
+    let s = h.wait_for(&format!("img-{real}-{room}"), 10);
+    assert!(s.iter().any(|l| l.contains("my shots/it's 1.png ┐")), "{s:#?}");
+    assert!(
+        s.iter().any(|l| l.contains(" PNG · 64x32 · chafa · Esc closes ")),
+        "{s:#?}"
+    );
+    assert!(s.iter().any(|l| l.contains(" POPUP ")), "{s:#?}");
+    assert!(
+        !String::from_utf8_lossy(&h.out.lock().unwrap()).contains("evil"),
+        "its own sequences went out"
+    );
+    // Keys and text stay out of the pane behind.
+    h.typ("zz\x1b[200~echo pasted\x1b[201~");
+    pause();
+    h.wait_for("img-", 2);
+    h.typ("q");
+    gone(&h, "img-");
+    h.typ("echo back-$((40+2))\r");
+    let s = h.wait_for("back-42", 10);
+    assert!(!s.iter().any(|l| l.contains("zz") || l.contains("pasted")), "{s:#?}");
+
+    // The clipboard's.
+    h.typ("\x02:view-image\r");
+    let s = h.wait_for(&format!("img-{}-", PNG.len()), 10);
+    assert!(s.iter().any(|l| l.contains(" clipboard ")), "{s:#?}");
+    // A file dropped on it takes its place.
+    let dropped = dir
+        .join("it's 1.png")
+        .display()
+        .to_string()
+        .replace('\'', "\\'")
+        .replace(' ', "\\ ");
+    h.typ(&format!("\x1b[200~{dropped}\x1b[201~"));
+    h.wait_for(&format!("img-{real}-"), 10);
+    h.typ("\x1b");
+    gone(&h, "img-");
+    pause();
+
+    // From the menu, at a prompt: a dropped path, or nothing for the clipboard.
+    h.typ("\x02m");
+    h.wait_for("v  view image…", 5);
+    h.typ("v");
+    h.wait_for("image file (none: the clipboard)", 5);
+    h.typ(&format!("\x1b[200~{dropped}\x1b[201~\r"));
+    h.wait_for(&format!("img-{real}-"), 10);
+    h.typ("\x1b");
+    gone(&h, "img-");
+    pause();
+    h.typ("\x02:view-image -p\r");
+    h.wait_for("image file", 5);
+    h.typ("\r");
+    h.wait_for(&format!("img-{}-", PNG.len()), 10);
+
+    // Resized, step by step: drawn again once, for where it ended.
+    let before = bin.runs("chafa").len();
+    for w in [95, 90, 85, 80] {
+        h.resize(w, 24);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    h.wait_for("-74x20", 10);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(bin.runs("chafa").len(), before + 1, "{:#?}", bin.runs("chafa"));
+    h.typ("q");
+    gone(&h, "img-");
+
+    // What isn't an image, or isn't there, never gets to it.
+    let before = bin.runs("chafa").len();
+    for (file, why) in [
+        ("notes.png", "it isn't a PNG, JPEG, GIF or WebP image"),
+        ("no.png", "there's no such file"),
+    ] {
+        h.typ(&format!("\x02:view-image {file}\r"));
+        h.wait_for(why, 10);
+        h.typ("q");
+        gone(&h, why);
+    }
+    assert_eq!(bin.runs("chafa").len(), before);
+    h.typ("\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+}
+
+/// Renderers that are missing, too old, slow, endless or can't read the image; and none is left
+/// running once its preview is closed, replaced or left behind.
+#[test]
+fn renderers_that_fail_say_why_and_never_stay() {
+    let Some(core) = Core::start("vf") else { return };
+    let bin = Bin::new(&core);
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    std::fs::write(core.dir.join("a.png"), HALVES).unwrap();
+    std::fs::write(core.dir.join("b.png"), HALVES).unwrap();
+    let mut h = Corgi::spawn_env(&core, &[("PATH", &bin.path())]);
+    h.wait_for("$", 10);
+    let show = |h: &mut Corgi, want: &str| {
+        h.typ("\x02:view-image a.png\r");
+        h.wait_for(want, 10);
+        h.typ("q");
+        gone(h, "Esc closes");
+    };
+    // Neither; then, without a restart, an old chafa and a viu.
+    show(&mut h, "previews need chafa or viu: install chafa");
+    bin.add("chafa", "echo 'chafa: Unknown option --probe=off' >&2; exit 2")
+        .add("viu", "cat > /dev/null; echo viu-drew");
+    show(&mut h, "viu-drew");
+    show(&mut h, "PNG · 64x32 · viu");
+    assert_eq!(bin.runs("chafa").len(), 1, "the one that worked is kept");
+    assert_eq!(bin.runs("viu")[0], "--protocol blocks --static -w 64 -h 16 -");
+    // It goes: chafa is looked for again, and kept. Then an image it can't read: viu isn't asked.
+    std::fs::remove_file(bin.0.join("viu")).unwrap();
+    bin.add("chafa", "cat > /dev/null; echo chafa-drew");
+    show(&mut h, "chafa-drew");
+    bin.add("viu", "echo no")
+        .add("chafa", "echo 'chafa: Unknown file format' >&2; exit 2");
+    let asked = bin.runs("viu").len();
+    show(&mut h, "chafa can't draw it: chafa: Unknown file format");
+    assert_eq!(bin.runs("viu").len(), asked);
+    bin.add("chafa", "yes | head -c 6000000");
+    show(&mut h, "chafa printed too much");
+    bin.add("chafa", "sleep 41.5");
+    show(&mut h, "chafa took too long");
+
+    // Slow ones, each with a child: closed, replaced by a dropped file, and left by detaching.
+    let pids = core.dir.join("pids");
+    bin.add(
+        "chafa",
+        &format!("sleep 41.5 & echo $$ $! >> '{}'; wait", pids.display()),
+    );
+    let started = |n: usize| -> Vec<String> {
+        let read = || std::fs::read_to_string(&pids).unwrap_or_default();
+        wait_until("a renderer starts", 5, || read().lines().count() >= n);
+        read().lines().last().unwrap().split(' ').map(str::to_string).collect()
+    };
+    let ended = |p: &[String]| wait_until("it's gone", 2, || !p.iter().any(|p| runs(p)));
+    h.typ("\x02:view-image a.png\r");
+    let p = started(1);
+    assert!(p.iter().all(|p| runs(p)));
+    // corgi still answers meanwhile.
+    h.wait_for("loading…", 1);
+    h.typ("q");
+    ended(&p);
+    h.typ("\x02:view-image a.png\r");
+    let p = started(2);
+    h.typ(&format!("\x1b[200~{}\x1b[201~", core.dir.join("b.png").display()));
+    let q = started(3);
+    ended(&p);
+    h.typ("q");
+    ended(&q);
+    // Closed and detached in one go.
+    h.typ("\x02:view-image a.png\r");
+    let p = started(4);
+    h.typ("q\x02d");
+    assert_eq!(h.wait_exit(5), 0);
+    ended(&p);
+}
+
+/// The renderers people have, if this machine has them: the image's own colours on the screen.
+#[test]
+fn the_real_renderers_show_an_image() {
+    let Some(core) = Core::start("vr") else { return };
+    let bin = Bin::new(&core);
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    std::fs::write(core.dir.join("a.png"), HALVES).unwrap();
+    for tool in ["chafa", "viu"] {
+        let Some(real) = which(tool) else {
+            eprintln!("skipping: {tool} not installed");
+            continue;
+        };
+        for t in ["chafa", "viu"] {
+            let _ = std::fs::remove_file(bin.0.join(t));
+        }
+        std::os::unix::fs::symlink(&real, bin.0.join(tool)).unwrap();
+        let mut h = Corgi::spawn_env(&core, &[("PATH", &bin.path())]);
+        h.wait_for("$", 10);
+        h.typ("\x02:view-image a.png\r");
+        h.wait_for(&format!("PNG · 64x32 · {tool}"), 10);
+        // 64 x 16 cells in the middle of the window.
+        let near = |x: u16, want: [u8; 3]| {
+            let got = h.bg(x, ROWS / 2);
+            assert!(
+                got.is_some_and(|c| [c.0, c.1, c.2].iter().zip(want).all(|(a, b)| a.abs_diff(b) < 40)),
+                "{tool}: {got:?} at {x}, not {want:?}\n{}",
+                h.screen().join("\n")
+            );
+        };
+        near(COLS / 2 - 20, [230, 20, 20]);
+        near(COLS / 2 + 20, [20, 20, 230]);
+        h.typ("q");
+        gone(&h, "Esc closes");
+        h.typ("\x02d");
+        assert_eq!(h.wait_exit(5), 0);
+    }
+}
+
 /// The narrow layout (a phone over ssh): at 64 columns or fewer, a header with a switch button
 /// instead of the sidebar and tab bar, one pane at a time; wide again, the usual layout.
 #[test]
