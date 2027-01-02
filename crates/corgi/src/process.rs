@@ -1,17 +1,81 @@
-//! Running a short program for its output (a usage `command`, the clipboard reader) within a
-//! deadline: its output is read while it runs (so a full pipe can't stall it), at most `keep`
+//! Running a short program for its output (a usage `command`, the clipboard reader, what draws
+//! an image) within a deadline: its output is read while it runs (so a full pipe can't stall it), at most `keep`
 //! bytes kept; one deadline covers it ending and its output closing. It runs in a process
 //! group of its own, killed whole on the deadline (or once it's done, if something it started
 //! still holds the output open), so nothing it left behind keeps corgi waiting.
 
-use std::io::Read;
+use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 /// After the program ends, how long its output may stay open (something it started in the
 /// background holding it) before that's killed.
 const LINGER: Duration = Duration::from_millis(250);
+/// How much of what a program says went wrong is kept.
+const ERRORS: usize = 4096;
+
+/// What a program reads.
+pub enum Input {
+    Nothing,
+    /// These bytes, written by a thread of their own, so a program that prints before it has
+    /// read everything can't stall.
+    Bytes(Arc<Vec<u8>>),
+    /// An open file, read by the program itself: its bytes never come through corgi.
+    File(std::fs::File),
+}
+
+/// Why a program's output didn't come.
+#[derive(Debug, PartialEq)]
+pub enum Failed {
+    Missing,
+    Late,
+    Cancelled,
+    /// It couldn't be started.
+    Broken(String),
+}
+
+/// Ends a run early, from elsewhere: the program is killed there and then, so it's gone even if
+/// corgi exits next.
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(Arc<Mutex<Running>>);
+
+#[derive(Debug, Default)]
+struct Running {
+    cancelled: bool,
+    /// The process group of the program that's running now.
+    group: Option<u32>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut r = self.lock();
+        r.cancelled = true;
+        if let Some(pid) = r.group.take() {
+            kill_group(pid);
+        }
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.lock().cancelled
+    }
+
+    /// The program that's running now, or none; one started after the cancel is killed at once.
+    fn running(&self, group: Option<u32>) {
+        let mut r = self.lock();
+        r.group = group;
+        if r.cancelled
+            && let Some(pid) = r.group.take()
+        {
+            kill_group(pid);
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Running> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Output {
@@ -19,28 +83,49 @@ pub struct Output {
     /// It printed more than was kept.
     pub cut: bool,
     pub ok: bool,
+    /// The start of what it said went wrong, where that was asked for (`run_with`).
+    pub errors: Vec<u8>,
 }
 
 /// Run `prog args` and collect what it prints, within `timeout`.
 pub fn run(prog: &str, args: &[&str], timeout: Duration, keep: usize) -> Result<Output, String> {
+    let mut cmd = command(Path::new(prog), args);
+    cmd.stderr(Stdio::null());
+    collect(cmd, Input::Nothing, timeout, keep, &Cancel::default()).map_err(|e| match e {
+        Failed::Missing => format!("{prog} not found"),
+        Failed::Late => format!("{prog} took too long"),
+        Failed::Cancelled => format!("{prog} was stopped"),
+        Failed::Broken(why) => format!("{prog}: {why}"),
+    })
+}
+
+/// `run`, with something for the program to read, what it says went wrong, and a way to end it
+/// before its time is up.
+pub fn run_with(
+    prog: &Path,
+    args: &[&str],
+    input: Input,
+    timeout: Duration,
+    keep: usize,
+    cancel: &Cancel,
+) -> Result<Output, Failed> {
+    let mut cmd = command(prog, args);
+    cmd.stderr(Stdio::piped());
+    collect(cmd, input, timeout, keep, cancel)
+}
+
+fn command(prog: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(prog);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    cmd.args(args).stdout(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            format!("{prog} not found")
-        } else {
-            format!("{prog}: {e}")
-        }
-    })?;
-    let pid = child.id();
-    let mut out = child.stdout.take().ok_or("no output")?;
-    // The output, read as it comes: the first `keep` bytes kept, the rest read and dropped.
-    let (otx, orx) = mpsc::channel();
+    cmd
+}
+
+/// What comes out of a pipe, read as it comes: the first `keep` bytes kept, the rest read and
+/// dropped; and whether any were.
+fn reader(mut out: impl Read + Send + 'static, keep: usize) -> mpsc::Receiver<(Vec<u8>, bool)> {
+    let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let (mut buf, mut cut) = (Vec::new(), false);
         let mut chunk = [0u8; 8192];
@@ -54,30 +139,64 @@ pub fn run(prog: &str, args: &[&str], timeout: Duration, keep: usize) -> Result<
                 }
             }
         }
-        let _ = otx.send((buf, cut));
+        let _ = tx.send((buf, cut));
     });
+    rx
+}
+
+fn collect(mut cmd: Command, input: Input, timeout: Duration, keep: usize, cancel: &Cancel) -> Result<Output, Failed> {
+    if cancel.cancelled() {
+        return Err(Failed::Cancelled);
+    }
+    let (stdin, bytes) = match input {
+        Input::Nothing => (Stdio::null(), None),
+        Input::Bytes(b) => (Stdio::piped(), Some(b)),
+        Input::File(f) => (Stdio::from(f), None),
+    };
+    let mut child = cmd.stdin(stdin).spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Failed::Missing
+        } else {
+            Failed::Broken(e.to_string())
+        }
+    })?;
+    let pid = child.id();
+    cancel.running(Some(pid));
+    if let (Some(bytes), Some(mut to)) = (bytes, child.stdin.take()) {
+        // A program that stops reading, or is killed, ends this with a broken pipe.
+        std::thread::spawn(move || {
+            let _ = to.write_all(&bytes);
+        });
+    }
+    let out = child.stdout.take().ok_or(Failed::Broken("no output".into()))?;
+    let out = reader(out, keep);
+    let errors = child.stderr.take().map(|e| reader(e, ERRORS));
     let (wtx, wrx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = wtx.send(child.wait().map(|s| s.success()).unwrap_or(false));
     });
     let deadline = Instant::now() + timeout;
     let left = || deadline.saturating_duration_since(Instant::now());
-    let ok = match wrx.recv_timeout(left()) {
-        Ok(ok) => ok,
-        Err(_) => {
-            kill_group(pid);
-            return Err(format!("{prog} took too long"));
-        }
+    let ended = wrx.recv_timeout(left());
+    cancel.running(None);
+    if cancel.cancelled() {
+        kill_group(pid);
+        return Err(Failed::Cancelled);
+    }
+    let Ok(ok) = ended else {
+        kill_group(pid);
+        return Err(Failed::Late);
     };
-    let (bytes, cut) = match orx.recv_timeout(left().min(LINGER)) {
+    let (bytes, cut) = match out.recv_timeout(left().min(LINGER)) {
         Ok(r) => r,
         Err(_) => {
             // Something it started still holds its output: that goes, and what came stays.
             kill_group(pid);
-            orx.recv_timeout(Duration::from_secs(1)).unwrap_or_default()
+            out.recv_timeout(Duration::from_secs(1)).unwrap_or_default()
         }
     };
-    Ok(Output { bytes, cut, ok })
+    let errors = errors.and_then(|e| e.recv_timeout(LINGER).ok()).unwrap_or_default().0;
+    Ok(Output { bytes, cut, ok, errors })
 }
 
 /// Kill the process group the program led (it and whatever it started).
@@ -128,5 +247,52 @@ mod tests {
         let o = sh("sleep 30 & echo done", 5, 100).unwrap();
         assert_eq!(o.bytes, b"done\n");
         assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    }
+
+    fn with(prog: &str, args: &[&str], input: Input, cancel: &Cancel) -> Result<Output, Failed> {
+        run_with(Path::new(prog), args, input, Duration::from_secs(5), 1 << 20, cancel)
+    }
+
+    #[test]
+    fn a_program_reads_its_input() {
+        let cat = |input| with("cat", &[], input, &Cancel::default()).unwrap().bytes;
+        // More than a pipe holds, coming back while it's still being written.
+        let big = Arc::new((0..500_000u32).map(|i| i as u8).collect::<Vec<_>>());
+        assert!(cat(Input::Bytes(big.clone())) == *big);
+        let path = std::env::temp_dir().join(format!("corgi-process-{}", std::process::id()));
+        std::fs::write(&path, &*big).unwrap();
+        assert!(cat(Input::File(std::fs::File::open(&path).unwrap())) == *big);
+        std::fs::remove_file(&path).unwrap();
+        // One that never reads it: its exit is what counts, and what it says is kept.
+        let o = with(
+            "sh",
+            &["-c", "echo why >&2; exit 2"],
+            Input::Bytes(big),
+            &Cancel::default(),
+        )
+        .unwrap();
+        assert_eq!((o.ok, o.errors.as_slice()), (false, &b"why\n"[..]));
+        assert_eq!(
+            with("no-such-program-here", &[], Input::Nothing, &Cancel::default()),
+            Err(Failed::Missing)
+        );
+    }
+
+    #[test]
+    fn a_run_can_be_cancelled() {
+        let cancel = Cancel::default();
+        let from = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            from.cancel();
+        });
+        let t = Instant::now();
+        assert_eq!(with("sleep", &["30"], Input::Nothing, &cancel), Err(Failed::Cancelled));
+        assert_eq!(
+            with("sleep", &["30"], Input::Nothing, &cancel),
+            Err(Failed::Cancelled),
+            "and nothing more is started"
+        );
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
     }
 }

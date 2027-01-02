@@ -15,6 +15,9 @@ mod folders;
 mod form;
 mod hold;
 mod host_notify;
+// Here, in `process` and in `renderer`, what the preview will call isn't called yet.
+#[allow(dead_code)]
+mod image;
 #[cfg(unix)]
 mod init;
 mod input;
@@ -38,7 +41,10 @@ mod pane_title;
 mod paths;
 mod persist;
 mod personas;
+#[allow(dead_code)]
 mod process;
+#[allow(dead_code)]
+mod renderer;
 mod sidebar;
 mod status;
 mod status_line;
