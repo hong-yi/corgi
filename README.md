@@ -115,11 +115,13 @@ Run `corgi` again to come back. [Your first session](docs/user/first-session.md)
 
 On Unix, run `corgi init --dry-run` in the project folder to preview the changes, then `corgi init`
 to install the `corgi-lead` skill and a short hint in `AGENTS.md` and `CLAUDE.md`.
-Start or restart Codex or Claude Code in a corgi pane there and ask it:
+Start or restart Codex or Claude Code in a corgi pane there. Use `$corgi-lead` in Codex or
+`/corgi-lead` in Claude Code. For example, in Codex:
 
-> Use corgi-lead to lead this session. Have two workers review the API and the CLI separately, then summarize the risks.
+> `$corgi-lead` Lead this session. Have two workers review the API and the CLI separately, then summarize the risks.
 
-Pi can help you start a separate Codex or Claude Code lead. It can't lead the session itself.
+In Pi, use `/skill:corgi-lead` and ask Pi to start a separate Codex or Claude Code lead. Pi can't lead the session itself.
+Give the new lead your request when you attach. It doesn't inherit the original conversation.
 See [standalone agents](docs/user/projects.md#standalone-agents) for the commands and how to remove the skill.
 
 ## Queue work while you type
