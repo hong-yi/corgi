@@ -126,7 +126,7 @@ const ENDING: &str = r#""Commit your work on this branch if you changed files. E
 
 /// The brief for `agent`, with worktrees under `worktrees` and corgi's personas in the folder
 /// `personas` (`None`: they aren't on the lead's machine).
-fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
+pub(crate) fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
     let delegation = match agent {
         "codex" => CODEX_DELEGATION,
         _ => CLAUDE_DELEGATION,
@@ -185,6 +185,16 @@ fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
             format!(" Unless it is a review, add: {ENDING}"),
         ),
     };
+    // The worktree path appears in shell examples as well as in the task file path.
+    let worktrees = worktrees.trim_end_matches('/');
+    let worktrees = if worktrees
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"~/_-.".contains(&c))
+    {
+        worktrees.to_owned()
+    } else {
+        quote(worktrees)
+    };
     BRIEF
         .replace("{delegation}", delegation)
         .replace("{team}", &team)
@@ -194,8 +204,28 @@ fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
         .replace("{ending}", &ending)
         .replace("{lighter}", lighter)
         .replace("{options}", options)
-        .replace("{worktrees}", worktrees.trim_end_matches('/'))
         .replace("{worker}", &worker)
+        .replace("{worktrees}", &worktrees)
+}
+
+/// Arguments for the agent, shared by dedicated terminals and interactive TUI panes.
+pub(crate) fn args(agent: &str, worktrees: &str, personas: Option<&str>) -> Vec<String> {
+    let brief = brief(agent, worktrees, personas);
+    match agent {
+        "claude" => {
+            let mut args = vec!["--append-system-prompt".into(), brief];
+            if let Some(dir) = personas {
+                args.extend(["--plugin-dir".into(), dir.into()]);
+            }
+            args
+        }
+        // It takes no system prompt: the brief is its first message.
+        "codex" => vec![
+            "--no-daemon".into(),
+            format!("{brief} Reply with one line to say you are ready."),
+        ],
+        _ => Vec::new(),
+    }
 }
 
 /// The shell line that starts `agent` as a lead.
@@ -208,16 +238,10 @@ fn brief(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
 ///
 /// `personas` holds the Claude Code plugin and Codex files if the lead can read them there.
 pub fn line(agent: &str, worktrees: &str, personas: Option<&str>) -> String {
-    let brief = quote(&brief(agent, worktrees, personas));
-    let start = match agent {
-        "claude" => {
-            let plugin = personas.map_or(String::new(), |dir| format!(" --plugin-dir {}", quote(dir)));
-            format!("claude --append-system-prompt {brief}{plugin}")
-        }
-        // It takes no system prompt: the brief is its first message.
-        "codex" => format!("codex --no-daemon {brief}' Reply with one line to say you are ready.'"),
-        a => a.to_string(),
-    };
+    let start = std::iter::once(quote(agent))
+        .chain(args(agent, worktrees, personas).iter().map(|arg| quote(arg)))
+        .collect::<Vec<_>>()
+        .join(" ");
     let script = format!(
         "{start}; s=$?; while [ $s -gt 144 ] && [ $s -lt 149 ]; do fg >/dev/null; s=$?; done; \
          exec \"${{SHELL:-/bin/sh}}\" -l"
