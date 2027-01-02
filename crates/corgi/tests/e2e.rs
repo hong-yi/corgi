@@ -3202,7 +3202,10 @@ fn a_machine_reached_by_a_command() {
          [[usage.segment]]\nprovider = \"command\"\ncmd = 'echo \"[$HC_SESSION]\"'\non = \"workspace\"\ninterval = \"1s\"\n",
         png.display()
     ));
-    let mut h = Corgi::spawn(&core);
+    // What draws an image says which one it got.
+    let bin = Bin::new(&core);
+    bin.add("chafa", "echo img-$(cksum | tr ' ' -)");
+    let mut h = Corgi::spawn_env(&core, &[("PATH", &bin.path())]);
     h.wait_for("Workspaces", 10);
     h.wait_for("$", 10);
     h.wait_for("[emc]", 10);
@@ -3262,6 +3265,43 @@ fn a_machine_reached_by_a_command() {
         "the shell runs in the other session"
     );
 
+    // An image there is fetched, whatever its name and its bytes, and drawn here.
+    let shots = core.dir.join("far shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    let mut photo = HALVES.to_vec();
+    photo.extend((0..=255u8).cycle().take(3_000_000));
+    for name in ["it's 1.png", "-x.png"] {
+        std::fs::write(shots.join(name), &photo).unwrap();
+    }
+    let sum = Command::new("cksum")
+        .stdin(std::fs::File::open(shots.join("-x.png")).unwrap())
+        .output()
+        .unwrap();
+    let sum = String::from_utf8(sum.stdout).unwrap().trim().replace(' ', "-");
+    h.typ(&format!("clear; cd '{}'\r", shots.display()));
+    h.wait_for("› far shots", 10);
+    for (typed, name) in [("\"it's 1.png\"", "it's 1.png"), ("-- -x.png", "-x.png")] {
+        h.typ(&format!("\x02:view-image {typed}\r"));
+        let s = h.wait_for(&format!("img-{sum}"), 15);
+        assert!(s.iter().any(|l| l.contains(&format!(" loop:{name} "))), "{s:#?}");
+        h.typ("q");
+        gone(&h, "Esc closes");
+    }
+    // One that isn't there, and one that's refused before it's sent.
+    std::fs::File::create(shots.join("big.png"))
+        .unwrap()
+        .set_len(8 * 1024 * 1024 + 1)
+        .unwrap();
+    for (name, why) in [("none.png", "there's no such file"), ("big.png", "it's over 8 MB")] {
+        h.typ(&format!("\x02:view-image {name}\r"));
+        h.wait_for(why, 15);
+        h.typ("q");
+        gone(&h, "Esc closes");
+    }
+    assert_eq!(bin.runs("chafa").len(), 2);
+    h.typ("clear; echo remote-$((6*7))\r");
+    h.wait_for("remote-42", 10);
+
     // Its line drops: the pane says so, and keeps what it showed.
     std::fs::write(core.dir.join("down"), "").unwrap();
     let end = Instant::now() + Duration::from_secs(20);
@@ -3290,6 +3330,14 @@ fn a_machine_reached_by_a_command() {
     }
     let s = h.screen();
     assert!(s.iter().any(|l| l.contains("remote-42")), "{s:#?}");
+    // Its images can't be had now, and this disk, which has a file by that very path, isn't read.
+    h.typ(&format!("\x02:view-image '{}'\r", png.display()));
+    h.wait_for("┌ loop:…", 5);
+    h.wait_for("loop is unreachable", 10);
+    assert_eq!(bin.runs("chafa").len(), 2);
+    h.typ("q");
+    gone(&h, "Esc closes");
+    let s = h.screen();
     assert!(
         s.iter()
             .any(|l| l.contains("loop unreachable for") && l.contains("its last screen")),

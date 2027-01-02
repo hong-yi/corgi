@@ -43,6 +43,8 @@ pub enum Shown {
 
 #[derive(Debug)]
 pub struct View {
+    /// The machine the image is on, if that's another.
+    machine: Option<String>,
     title: String,
     pub source: Source,
     pub shown: Shown,
@@ -56,8 +58,9 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(title: &str, source: Source, job: u64, screen: Rect) -> View {
+    pub fn new(machine: Option<&str>, title: &str, source: Source, job: u64, screen: Rect) -> View {
         View {
+            machine: machine.map(crate::toast::clean),
             title: crate::toast::clean(title),
             source,
             shown: Shown::Nothing,
@@ -84,6 +87,13 @@ impl View {
         due && !matches!(self.source, Source::Coming) && !matches!(self.shown, Shown::Error(_))
     }
 
+    /// The title in at most `w` columns: a long path loses its start, never its machine.
+    fn title(&self, w: usize) -> String {
+        let machine = self.machine.as_ref().map(|m| format!("{m}:")).unwrap_or_default();
+        let rest = tail(&self.title, w.saturating_sub(machine.width()));
+        machine + &rest
+    }
+
     pub fn render(&mut self, screen: Rect, now: Instant, buf: &mut Buffer, t: &Theme) {
         let room = room(screen);
         if self.room != room {
@@ -101,7 +111,7 @@ impl View {
         let footer = format!(" {about}Esc closes ");
         w = w
             .max(footer.width() as u16)
-            .max((self.title.width() as u16 + 2).min(40));
+            .max((self.title(usize::MAX).width() as u16 + 2).min(40));
         let outer = crate::ui::centered(screen, w.min(room.0).saturating_add(2), h.min(room.1).saturating_add(2));
         let title = Style::new().fg(t.prefix).add_modifier(Modifier::BOLD);
         let block = Block::default()
@@ -110,7 +120,7 @@ impl View {
             .border_style(Style::new().fg(t.prefix))
             .style(Style::new().bg(t.surface).fg(t.fg))
             .title(Span::styled(
-                format!(" {} ", tail(&self.title, outer.width.saturating_sub(4) as usize)),
+                format!(" {} ", self.title(outer.width.saturating_sub(4) as usize)),
                 title,
             ))
             .title_bottom(Line::styled(footer, Style::new().fg(t.muted)).right_aligned());
@@ -207,7 +217,7 @@ mod tests {
     }
 
     fn view(title: &str, w: u16, h: u16) -> View {
-        View::new(title, Source::File("x".into()), 1, Rect::new(0, 0, w, h))
+        View::new(None, title, Source::File("x".into()), 1, Rect::new(0, 0, w, h))
     }
 
     #[test]
@@ -294,5 +304,8 @@ mod tests {
         assert_eq!(tail("short.png", 20), "short.png");
         assert_eq!(tail("/a/long/way/to/shot.png", 10), "…/shot.png");
         assert_eq!(tail("中文中文.png", 8), "…文.png");
+        let mut v = view("/a/long/way/to/shot.png", 80, 24);
+        v.machine = Some("vps".into());
+        assert_eq!(v.title(14), "vps:…/shot.png");
     }
 }
