@@ -284,6 +284,12 @@ Pastes the last copy into the focused pane (bracketed, when the program asks for
 
 Sends this machine's clipboard image beside the focused pane's terminal (on its machine) and pastes the path it landed at.
 
+### view-image
+
+`view-image [-p] [file]`
+
+An image over everything, drawn as coloured characters by chafa or viu, which you install yourself. `file` is on the focused pane's machine, from its folder. Without one, it's this machine's clipboard image. `-p` asks for a path. `Esc` or `q` closes it. See [view images](images.md).
+
 ### edit-scrollback
 
 `edit-scrollback`
@@ -481,6 +487,7 @@ Reads the config file again (the one corgi started with). With a path (`~` works
 | `swap-pane` | `swapp` |
 | `switch-client` | `switchc` |
 | `toggle-sidebar` | |
+| `view-image` | |
 
 `Tab` at the prompt completes the names in the first column; aliases work when typed in full.
 

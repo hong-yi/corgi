@@ -55,6 +55,7 @@ Every pure module tests itself in a `#[cfg(test)] mod tests` in the same file. T
 | usage allocator and formatting; sources against scratch logs | `corgi/src/usage.rs`, `usage_sources.rs` |
 | config defaults (`default-config.toml` matches `Config::default`), theme resolution | `config.rs`, `theme.rs` |
 | bounded program runs | `corgi/src/process.rs` |
+| image headers, renderers' output (hostile, cut off, too big), finding and running renderers | `corgi/src/image.rs`, `renderer.rs`, `preview.rs` |
 
 Rendering is tested by drawing into a ratatui `Buffer` and asserting on the rows as text. There are no snapshot
 files: the repo doesn't use `insta`.
@@ -104,6 +105,10 @@ holder isn't adopted across `server.restart` with one and outlives `server stop`
 - `h.resize(cols, rows)` sets the PTY size (corgi gets SIGWINCH); `h.wait_exit(secs)` returns the exit code.
 - Helpers: `live(&core)` lists live terminal addresses, `pids(&core)` their program pids, `tab_row(&screen)` finds
   the tab bar row.
+
+- `Bin::new(&core)` is a folder for fake programs (`add(name, script)`, `runs(name)`), and `path()` a `PATH` with it,
+  `hc` and the system's folders: the image tests use it, so the chafa and viu on your machine don't matter. Only
+  `the_real_renderers_show_an_image` uses those, and skips one that isn't installed.
 
 ### Rules for e2e tests
 

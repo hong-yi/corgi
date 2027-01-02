@@ -52,6 +52,7 @@ Each action is a [command](commands.md); keys, menus and `[[keys.bind]]` all run
 | Copy mode | `copy-mode`, `copy-mode -u` | `[`, `PageUp` | `[` | | Drag in a pane |
 | Paste the last copy | `paste-buffer` | `]` | `]` | | |
 | Paste a clipboard image | `paste-image` | `C-v` | `C-v` | | |
+| [View an image](images.md) | `view-image [file]` | | | Pane `v` | Drop a file on an open one |
 | Scrollback in `$EDITOR` | `edit-scrollback` | `e` | `e` | | |
 | Popup terminal | `display-popup …` | | | | |
 | Shell line in the background | `run-shell <line>` | | | | |
@@ -95,6 +96,7 @@ A program that asks for mouse reports (vim with `mouse=a`, htop) gets the mouse 
 | Pane | `"` | split down | `split-window -v` |
 | Pane | `z` | zoom | `resize-pane -Z` |
 | Pane | `r` | rename pane… | `rename-pane` |
+| Pane | `v` | view image… | `view-image -p` |
 | Pane | `!` | break into its own window | `break-pane` |
 | Pane | `x` | close pane | `kill-pane` |
 | Window | `c` | new window | `new-window` |

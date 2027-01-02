@@ -255,6 +255,7 @@ Using corgi:
 - [Copy mode](docs/user/copy-mode.md)
 - [Mouse](docs/user/mouse.md)
 - [Remote machines](docs/user/remote-machines.md)
+- [View images](docs/user/images.md)
 - [Worktrees](docs/user/worktrees.md)
 - [Projects with a lead agent](docs/user/projects.md)
 - [Notifications](docs/user/notifications.md)

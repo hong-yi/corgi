@@ -5,6 +5,14 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Added
+
+- `view-image shot.png` [shows an image](docs/user/images.md) over the window; with no file, the clipboard's image. In a pane on another machine it shows the file there. The pane menu has it too (`C-b m`, then `v`), and `Esc` closes it. It needs chafa or viu installed (`brew install chafa` on macOS), and previews are made of coloured blocks, in every terminal.
+
+### Fixed
+
+- Panes no longer tell programs that they can show images, which made some print images that never appeared. In Ghostty, plain `chafa` still does; use `chafa -f symbols`.
+
 ## [1.1.1] - 2027-01-02
 
 ### Fixed

@@ -90,6 +90,7 @@ Drawn after the panes, in this order: toasts, the popup, then the overlay for th
 |---|---|---|
 | Toasts | `toast.rs::Toasts` (push, render, expire, dismiss_pane) | none: always over the panes |
 | Popup terminal | `app/popup.rs::draw_popup` | `Mode::Popup` has the keys |
+| Image preview | `preview.rs::View` | `Mode::Image` |
 | Key hints | `keyhints.rs::KeyHints` | `Mode::Prefix`, `Mode::Table` |
 | All keys (`C-b ?`) | `keylist.rs::KeyList` | `Mode::Keys` |
 | Tree chooser | `chooser.rs::Chooser` | `Mode::Chooser` |

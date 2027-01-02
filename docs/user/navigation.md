@@ -125,7 +125,7 @@ Workspace; a workspace's has Workspace only. The badge says MENU.
 
 | Section | Key: entry |
 |---|---|
-| Pane | `%` split right, `"` split down, `z` zoom, `r` rename pane…, `!` break into its own window, `x` close pane |
+| Pane | `%` split right, `"` split down, `z` zoom, `r` rename pane…, `v` view image…, `!` break into its own window, `x` close pane |
 | Window | `c` new window, `C` new window…, `,` rename window…, `l` next layout, `&` close window |
 | Workspace | `N` new workspace…, `W` new worktree workspace…, `$` rename workspace…, `X` close workspace |
 

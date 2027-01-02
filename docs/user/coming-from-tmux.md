@@ -179,6 +179,7 @@ corgi's own commands, with no tmux counterpart:
 | `machine <verb> [name]` | See [remote-machines.md](remote-machines.md) |
 | `display-usage` (`usage`) | Usage details |
 | `paste-image` | Paste the clipboard's image |
+| `view-image [-p] [file]` | Show an image over everything (see [images.md](images.md)) |
 | `edit-scrollback` | The scrollback in `$EDITOR` |
 
 [commands.md](commands.md) has every command and flag.

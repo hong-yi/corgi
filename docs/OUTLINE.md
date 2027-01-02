@@ -79,6 +79,7 @@ Each user page is one of four kinds:
   - Focus, dragging borders, tab and workspace reorder.
   - Selection, links and addresses.
   - Turning mouse capture off.
+- `images.md`: installing chafa or viu, `view-image`, images on another machine, limits, programs that print images.
 - `remote-machines.md`
   - Adding a machine (dialog, or `hc machine add`).
   - Machine states, and workspaces on another machine.

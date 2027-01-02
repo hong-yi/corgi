@@ -103,6 +103,8 @@ Everything you start in a remote workspace starts on that machine:
 - popups (`display-popup`) and `run-shell`
 - git worktrees (see [worktrees.md](worktrees.md))
 
+`view-image <file>` shows an image that's on that machine (see [images.md](images.md#images-on-another-machine)).
+
 Git facts come from that machine too. Every 10 seconds, corgi runs one git query per machine whose line is up, through core. That gives remote workspaces their branch, their checkout name, and their worktree grouping in the sidebar.
 
 ## While a machine is down

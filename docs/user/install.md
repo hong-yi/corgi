@@ -142,6 +142,10 @@ What each line tells you:
 
 `corgi doctor` connects the same way corgi does, so it starts core if it isn't running.
 
+## Optional: image previews
+
+[`view-image`](images.md) needs chafa or viu. On macOS: `brew install chafa`. Everything else works without them.
+
 ## Optional: a config file
 
 corgi works without a config file. To start one with every default written out:

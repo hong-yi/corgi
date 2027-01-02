@@ -117,6 +117,9 @@ didn't ask gets the wheel as three arrow keys. Otherwise the wheel scrolls corgi
   `App::pane_notifications` (toasts, and the host terminal per `notifications.host`). Only attached panes, the
   visible ones, are heard.
 
+- Images: `Vt::new` gives kitty graphics no room, so the emulator ignores images and the query for support. Only cells
+  are read from it: saying yes would have programs send images nobody sees. Test: `claims_no_images`.
+
 ## Scrollback and search
 
 The attach asks core for 2000 rows of history (`Pane::attach`), so the first paint fills the emulator's scrollback.

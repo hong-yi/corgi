@@ -66,6 +66,12 @@ It knows which terminal it runs in from `HC_TERMINAL_ID` (set by core), confirme
 - Themes colour only corgi's chrome (borders, tab bar, sidebar, dialogs), never your panes. `theme.name = "terminal"` uses your terminal's own palette. With `auto`, corgi picks `light` or `dark` by your terminal's background; if your terminal doesn't answer the query, it uses `dark`.
 - Powerline title shapes (`rounded`, `angled`, `slant`) need a Nerd Font; without one, use `breadcrumbs`, `line` or `plain` (see [pane tabs](pane-tabs.md)).
 
+## Images don't show
+
+- **`view-image` says it needs chafa or viu.** Install one on the machine corgi runs on (`brew install chafa` on macOS). If you have one and it still says so, corgi was started with another `PATH`: compare it with your shell's.
+- **"can't be used here (too old?)".** Your chafa or viu doesn't know the options corgi uses. Update it; chafa 1.18 and viu 1.8 work.
+- **An image a program prints in a pane is blank.** Panes don't show images. Use `view-image`, or `chafa -f symbols`. See [view images](images.md#programs-that-print-images).
+
 ## A pane stuck on a message
 
 | The pane says | Means |

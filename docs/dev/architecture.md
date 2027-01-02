@@ -57,16 +57,18 @@ Inside `crates/corgi/src`:
 - `app/`: the `App` and its loop. `mod.rs` holds state, `Msg`, the loop, connection handling, spawning and pane
   geometry; `actions.rs` runs an `Action`; `keyboard.rs` routes keys by `Mode`; `draw.rs` draws; the other files
   are one feature each (`dialogs`, `folders`, `menus`, `copymode`, `popup`, `worktrees`, `machines`, `usage`,
-  `notify`, `paste`, `mouse`, `narrow`).
+  `notify`, `paste`, `image`, `mouse`, `narrow`).
 - `pane.rs`: one pane, its `Vt` and its attach stream.
 - `hold.rs`: idle viewers that keep hidden panes at their size.
 - Pure modules beside `app/`: `layout.rs`, `model.rs`, `keys.rs`, `commands.rs`, `form.rs`, `folders.rs` (all but
   its `read`), `menu.rs`, `copy.rs`, `chooser.rs`, `tree.rs`, `sidebar.rs`, `pane_title.rs`, `status.rs`,
   `toast.rs`, `keyhints.rs`, `keylist.rs`, `usage.rs`, `machines.rs`, `worktrees.rs`, `migrate.rs`,
-  `zoom_strip.rs`.
+  `zoom_strip.rs`, `image.rs` (an image's header; a renderer's output as cells), `preview.rs` (the image preview's
+  state and drawing).
 - IO helpers: `term.rs` (the host terminal guard), `display.rs` (host colour query), `persist.rs` (local files),
   `personas.rs` (the lead's workers' personas: `.claude/agents/`, built in and written to the state folder),
-  `process.rs` (bounded program runs), `usage_sources.rs`, `clipboard.rs`, `host_notify.rs`, `paths.rs`.
+  `process.rs` (bounded program runs), `usage_sources.rs`, `clipboard.rs`, `renderer.rs` (finds and runs chafa
+  or viu), `host_notify.rs`, `paths.rs`.
 
 ## Managed projects
 
@@ -171,7 +173,26 @@ call the function, act on the result. Examples:
 - The input thread blocks on `crossterm::event::read` and sends `Msg::Input`.
 - `persist.rs` writes view files and backups on its own thread (`corgi-persist`), coalescing views.
 - Usage sources that read files or run programs run on tokio's blocking pool (`spawn_blocking`).
-- `process.rs` uses two short-lived threads per run (output reader, waiter).
+- `process.rs` uses two short-lived threads per run (output reader, waiter), and one each to feed a program its input
+  and to read its errors where those are asked for.
+- An image preview reads, decodes and draws on plain threads (`app/image.rs`), which corgi doesn't wait for when it
+  quits. Each answer carries its job's number; a stale one is ignored.
+
+## Image previews
+
+```
+file ─────────────────┐ (an open file, as its input)
+clipboard ── bytes ───┼─► renderer::draw ─► chafa | viu ─► Drawing::read ─► preview::View ─► ratatui buffer
+machine.exec ─ bytes ─┘    header checked    own process     characters and
+                                             group, 3 s      colours only
+```
+
+- What a renderer prints is data. `Drawing::read` keeps characters one column wide, line breaks and `ESC [ … m`
+  colours, in a grid that fits; every other sequence is dropped with its contents. Nothing goes to the host terminal
+  or a pane as it came.
+- Closing or replacing a preview drops its `View`, which kills the renderer's process group there and then. SIGTERM
+  ends corgi without that: a renderer that's drawing then finishes by itself.
+- A pane's machine decides where a path is read (`App::view_image`); a remote one never falls back to this disk.
 
 ## Further reading
 
