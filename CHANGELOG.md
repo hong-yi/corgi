@@ -5,6 +5,8 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+## [1.1.3] - 2027-01-02
+
 ### Fixed
 
 - The mouse now works in [popups](docs/user/mouse.md#popups), including the one a worker opens in: clicks, drags and the wheel go to its program if it uses the mouse, and otherwise the wheel scrolls the popup's history.
