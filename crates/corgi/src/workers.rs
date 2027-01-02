@@ -6,7 +6,7 @@
 //! you to look at: only one that's blocked needs you.
 
 use crate::layout::PaneId;
-use crate::model::Doc;
+use crate::model::{Doc, L_NAME};
 use crate::status::{self, Agent};
 use hc_proto::Terminal;
 use std::collections::BTreeMap;
@@ -29,6 +29,20 @@ fn ancestors<'a>(terminals: &'a Terminals, addr: &str) -> impl Iterator<Item = &
 
 /// A worker's state: an agent's, except that a finished turn is its lead's to look at.
 pub fn state(t: &Terminal) -> Option<Agent> {
+    // Codex can pause for folder trust before its first status, even with `reported` set.
+    // A lead's labelled launch identifies the worker, but can't tell us if it's blocked.
+    if t.status.is_none()
+        && t.turn == 0
+        && t.is_live()
+        && t.parent.is_some()
+        && t.labels.get(L_NAME).is_some_and(|name| !name.trim().is_empty())
+        && t.argv
+            .first()
+            .is_some_and(|arg| arg.rsplit(['/', '\\']).next() == Some("codex"))
+        && t.foreground.as_ref().is_none_or(|f| f.name == "codex")
+    {
+        return Some(Agent::Unknown);
+    }
     status::agent(t).map(|a| if a == Agent::Done { Agent::Idle } else { a })
 }
 
@@ -109,6 +123,103 @@ mod tests {
             ..Default::default()
         };
         (addr.into(), t)
+    }
+
+    fn starting_codex() -> Terminal {
+        serde_json::from_value(serde_json::json!({
+            "address": "t119", "parent": "t118", "state": "live",
+            "name": "fix-parser", "labels": {"corgi.name": "Fix parser"},
+            "argv": ["codex", "--no-daemon"], "foreground": {"pid": 42, "name": "codex"},
+            "reported": true, "status": null, "turn": 0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn codex_is_selectable_under_its_lead_before_its_first_status() {
+        use crate::tree::{self, Role, Target};
+        use std::collections::HashMap;
+
+        let mut d = Doc::new();
+        d.add_workspace("s1".into(), "/p".into(), None, Window::new("w1".into(), "t118".into()));
+        let t: Terminals = [term("t118", None, Some("working")), ("t119".into(), starting_codex())].into();
+        let workers = of(&d, &t);
+        assert_eq!(workers["t118"], ["t119"]);
+        let i = tree::Inputs {
+            doc: &d,
+            terminals: &t,
+            workers: &workers,
+            name: &|p| crate::pane_title::text(crate::config::PaneTitle::Agent, t.get(p), None, "").unwrap(),
+            branches: &HashMap::new(),
+            current: ("s1", "w1", "t118"),
+            repos: &HashMap::new(),
+            label: &|s| tree::Label::plain(s.label()),
+            folder: &|s| s.folder.clone(),
+            machines: &[],
+            host: "mac",
+            base: 0,
+        };
+        let target = Target::Worker {
+            ws: "s1".into(),
+            win: "w1".into(),
+            pane: "t118".into(),
+            addr: "t119".into(),
+        };
+        let mut fold = tree::Fold::default();
+        fold.open_windows.insert("w1".into());
+        let rows = tree::rows(&i, &fold, "");
+        let row = rows.last().unwrap();
+        assert_eq!(row.target.as_ref(), Some(&target));
+        assert_eq!(row.summary, "Fix parser");
+        assert_eq!(row.role, Some(Role::Worker));
+        assert_eq!(row.state, Some(Agent::Unknown));
+        assert!(!crate::sidebar::needs_you(row.state));
+        assert_eq!(rows[0].waiting, 0);
+        assert_eq!(tree::agents(&i).last().unwrap().target.as_ref(), Some(&target));
+    }
+
+    #[test]
+    fn codex_reports_replace_the_startup_state() {
+        let mut t = starting_codex();
+        t.reported = false;
+        t.foreground = None;
+        t.argv[0] = "/usr/local/bin/codex".into();
+        assert_eq!(state(&t), Some(Agent::Unknown));
+        t.reported = true;
+        for (reported, expected) in [("working", Agent::Working), ("blocked", Agent::Blocked)] {
+            t.status = Some(hc_proto::Status {
+                state: reported.into(),
+                ..Default::default()
+            });
+            assert_eq!(state(&t), Some(expected));
+        }
+        t.turn = 1;
+        t.status.as_mut().unwrap().state = "done".into();
+        assert_eq!(state(&t), Some(Agent::Idle));
+        t.status = None;
+        assert_eq!(state(&t), None, "cleared after a turn");
+    }
+
+    #[test]
+    fn startup_requires_a_live_codex_child_with_a_task_label() {
+        let mut t = starting_codex();
+        t.state = "finished".into();
+        assert_eq!(state(&t), None);
+        let mut t = starting_codex();
+        t.parent = None;
+        assert_eq!(state(&t), None);
+        let mut t = starting_codex();
+        t.labels.clear();
+        assert_eq!(state(&t), None);
+        let mut t = starting_codex();
+        t.foreground.as_mut().unwrap().name = "zsh".into();
+        assert_eq!(state(&t), None);
+        for program in ["sh", "sleep", "my-codex"] {
+            let mut t = starting_codex();
+            t.argv = vec![program.into(), "codex".into()];
+            t.foreground = None;
+            assert_eq!(state(&t), None, "{program}");
+        }
     }
 
     #[test]

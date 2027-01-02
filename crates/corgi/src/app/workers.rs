@@ -58,7 +58,7 @@ impl App {
         self.peeked.as_ref().filter(|(_, from)| from == focus).map(|(a, _)| a)
     }
 
-    /// `addr` changed from `before`: a worker just started reporting, so its window opens in the
+    /// `addr` changed from `before`: a worker just became visible, so its window opens in the
     /// tree (windows start closed), once; closing it again holds.
     pub(super) fn show_new_worker(&mut self, before: Option<&Terminal>, addr: &str) {
         let is = |t: &Terminal| t.is_live() && workers::state(t).is_some();
