@@ -4201,6 +4201,52 @@ fn the_wheel_in_a_popup_without_the_mouse() {
     reported(&h, "full", &["E[B", "E[B", "E[B"]);
 }
 
+/// An image opened while a popup is open, from the menu beside it: the preview has the keys, drops
+/// and mouse, and once it closes the popup has them again.
+#[test]
+fn an_image_over_a_popup_gives_the_keys_back_to_it() {
+    let Some(core) = Core::start("vp") else { return };
+    let bin = Bin::new(&core);
+    bin.add("chafa", "echo img-$(($(wc -c)))");
+    let (clip, other) = (core.dir.join("clip.png"), core.dir.join("other.png"));
+    std::fs::write(&clip, PNG).unwrap();
+    std::fs::write(&other, HALVES).unwrap();
+    core.config(&format!(
+        "[sidebar]\nmode = \"hidden\"\n[paste]\nimage_command = \"cat {}\"\n",
+        clip.display()
+    ));
+    let back = mouse_program(&core, "back", SGR_MOTION);
+    let pop = mouse_program(&core, "pop", SGR_MOTION);
+    let mut h = Corgi::spawn_env(&core, &[("PATH", &bin.path())]);
+    h.wait_for("$", 10);
+    h.typ(&format!("clear; {back}\r"));
+    inside(&h, "back");
+    h.typ(&format!("\x02:display-popup -E -w 50% -h 12 {pop}\r"));
+    let (x, y) = inside(&h, "pop");
+    h.typ(&(mouse(2, (2, 20), 'M') + &mouse(2, (2, 20), 'm')));
+    h.wait_for("v  view image…", 5);
+    h.typ("v");
+    h.wait_for("image file (none: the clipboard)", 5);
+    h.typ("\r");
+    h.wait_for(&format!("img-{}", PNG.len()), 10);
+    // Over the popup and over the pane: for neither. A dropped file is the preview's.
+    for at in [(x + 1, y + 1), (2, 20)] {
+        h.typ(&(mouse(0, at, 'M') + &mouse(0, at, 'm') + &mouse(65, at, 'M') + &mouse(35, at, 'M')));
+    }
+    h.typ("z");
+    h.typ(&format!("\x1b[200~{}\x1b[201~", other.display()));
+    h.wait_for(&format!("img-{}", HALVES.len()), 10);
+    h.typ("\x1b");
+    gone(&h, "img-");
+    std::thread::sleep(Duration::from_millis(250));
+    h.typ("k");
+    h.typ(&(mouse(0, (x + 1, y + 1), 'M') + &mouse(0, (x + 1, y + 1), 'm')));
+    reported(&h, "pop", &["k", "E[<0;2;2M", "E[<0;2;2m"]);
+    h.typ("q");
+    until_gone(&h, "pop-ready");
+    reported(&h, "back", &[]);
+}
+
 /// Recovery: the core restarts under corgi (as after `hc update`: programs keep running);
 /// corgi reconnects, and the same shell, with what it printed, takes keys again.
 #[test]
