@@ -3656,13 +3656,13 @@ fn renderers_that_fail_say_why_and_never_stay() {
         h.typ("q");
         gone(h, "Esc closes");
     };
-    // Neither; then, without a restart, an old chafa and a viu.
+    // Neither; then, without a restart, a viu, and a chafa too old for either set of options.
     show(&mut h, "previews need chafa or viu: install chafa");
     bin.add("chafa", "echo 'chafa: Unknown option --probe=off' >&2; exit 2")
         .add("viu", "cat > /dev/null; echo viu-drew");
     show(&mut h, "viu-drew");
     show(&mut h, "PNG · 64x32 · viu");
-    assert_eq!(bin.runs("chafa").len(), 1, "the one that worked is kept");
+    assert_eq!(bin.runs("chafa").len(), 2, "the one that worked is kept");
     assert_eq!(bin.runs("viu")[0], "--protocol blocks --static -w 64 -h 16 -");
     // It goes: chafa is looked for again, and kept. Then an image it can't read: viu is asked too,
     // for that one only.

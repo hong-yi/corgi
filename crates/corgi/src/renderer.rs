@@ -9,11 +9,11 @@ use crate::image::{Drawing, Header};
 use crate::process::{self, Cancel, Failed, Input};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// How long drawing an image may take.
+/// How long one renderer may take to draw an image, over both sets of options.
 const DEADLINE: Duration = Duration::from_secs(3);
-/// The most a renderer may print: a few times what a whole big screen takes.
+/// The most a renderer may print, over both sets: a few times what a whole big screen takes.
 const OUTPUT_MAX: usize = 4 * 1024 * 1024;
 /// How to get chafa.
 const HOW: &str = if cfg!(target_os = "macos") {
@@ -42,6 +42,48 @@ impl Kind {
 pub struct Tool {
     pub kind: Kind,
     path: PathBuf,
+    /// The options to start it with, and the program they're for.
+    set: Set,
+    program: Option<Stamp>,
+}
+
+/// Which options a renderer knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Set {
+    /// Those of chafa 1.18 and viu 1.8.
+    Newer,
+    /// Those of chafa 1.14 and viu 1.7.
+    Older,
+}
+
+/// What tells a program from the one that was in its place before: its size and when it was
+/// written (links followed, so a package manager's too).
+type Stamp = (u64, std::time::SystemTime);
+
+fn stamp(p: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+impl Tool {
+    fn new(kind: Kind, path: PathBuf) -> Tool {
+        let program = stamp(&path);
+        Tool {
+            kind,
+            path,
+            set: Set::Newer,
+            program,
+        }
+    }
+
+    /// The same, as it is now: one that was updated since may know the newer options.
+    fn now(self) -> Tool {
+        if stamp(&self.path) == self.program {
+            self
+        } else {
+            Tool::new(self.kind, self.path)
+        }
+    }
 }
 
 /// What there is to draw on.
@@ -73,15 +115,22 @@ fn runnable(p: &Path) -> bool {
 
 /// The options that make it draw characters in full colour, one still picture, as big as the
 /// canvas lets it, without asking the terminal anything; the image comes on its input.
-fn args(kind: Kind, canvas: Canvas, image: Header) -> Vec<String> {
+fn args(kind: Kind, set: Set, canvas: Canvas, image: Header) -> Vec<String> {
     let (cols, rows) = canvas.room;
     let [w, h] = canvas.cell.map(|n| n.max(1));
+    // What only one of the sets has. A chafa without `--probe` has no probing to turn off, and
+    // `-b` is how a viu without `--protocol` is kept from images the terminal would draw.
+    let own: &[&str] = match (kind, set) {
+        (Kind::Chafa, Set::Newer) => &["--probe=off"],
+        (Kind::Chafa, Set::Older) => &[],
+        (Kind::Viu, Set::Newer) => &["--protocol", "blocks", "--static"],
+        (Kind::Viu, Set::Older) => &["-b", "-s"],
+    };
     let (fixed, size): (&[&str], Vec<String>) = match kind {
         // It keeps the image's shape itself, and turns a photo the right way up first.
         Kind::Chafa => (
             &[
                 "--format=symbols",
-                "--probe=off",
                 "--animate=off",
                 "--colors=full",
                 "--polite=on",
@@ -98,10 +147,10 @@ fn args(kind: Kind, canvas: Canvas, image: Header) -> Vec<String> {
                 }
                 None => vec!["-w".into(), cols.to_string()],
             };
-            (&["--protocol", "blocks", "--static"], size)
+            (&[], size)
         }
     };
-    let mut all: Vec<String> = fixed.iter().map(|s| s.to_string()).collect();
+    let mut all: Vec<String> = own.iter().chain(fixed).map(|s| s.to_string()).collect();
     all.extend(size);
     all.push("-".into());
     all
@@ -112,43 +161,69 @@ enum Tried {
     Drew(Drawing),
     /// It doesn't know the options, so it's no use for any image.
     Useless(String),
-    /// Nothing came of it this time, and why: it can't be started, or can't draw this image.
+    /// Nothing came of it, and why: it can't draw this image.
     FellShort(String),
+    /// It can't be started, and why: that may be over by the next image.
+    NoStart(String),
     /// It was stopped at a limit, or because nobody wants the answer any more.
     Stopped(String),
 }
 
-fn attempt(tool: &Tool, input: Input, canvas: Canvas, image: Header, cancel: &Cancel) -> Tried {
+/// Have one renderer draw the image: with the options that worked last, or if it doesn't know
+/// them, which it says at once, with the others. `tool` then has the ones it knows. One deadline
+/// and one limit on what's printed cover both.
+fn attempt(
+    tool: &mut Tool,
+    input: &mut impl FnMut() -> Result<(Input, Header), String>,
+    canvas: Canvas,
+    cancel: &Cancel,
+) -> Result<Tried, String> {
     let name = tool.kind.name();
-    let args = args(tool.kind, canvas, image);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let o = match process::run_with(&tool.path, &args, input, DEADLINE, OUTPUT_MAX, cancel) {
-        Ok(o) => o,
-        // It was there a moment ago: it's gone, or the program that runs it isn't there.
-        Err(Failed::Missing) => return Tried::FellShort(format!("{name} can't be started: not found")),
-        Err(Failed::Broken(why)) => return Tried::FellShort(format!("{name} can't be started: {why}")),
-        Err(Failed::Late) => return Tried::Stopped(format!("{name} took too long")),
-        Err(Failed::Cancelled) => return Tried::Stopped("cancelled".into()),
+    let end = Instant::now() + DEADLINE;
+    let mut room = OUTPUT_MAX;
+    let sets = match tool.set {
+        Set::Newer => [Set::Newer, Set::Older],
+        Set::Older => [Set::Older, Set::Newer],
     };
-    if o.cut {
-        return Tried::Stopped(format!("{name} printed too much"));
-    }
-    if !o.ok {
-        let said = crate::toast::clean(&String::from_utf8_lossy(&o.errors));
-        if outdated(&said) {
-            return Tried::Useless(format!("{name} can't be used here (too old?): update chafa ({HOW})"));
+    for set in sets {
+        let (bytes, image) = input()?;
+        let args = args(tool.kind, set, canvas, image);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let left = end.saturating_duration_since(Instant::now());
+        let o = match process::run_with(&tool.path, &args, bytes, left, room, cancel) {
+            Ok(o) => o,
+            // It was there a moment ago: it's gone, or the program that runs it isn't there.
+            Err(Failed::Missing) => return Ok(Tried::NoStart(format!("{name} can't be started: not found"))),
+            Err(Failed::Broken(why)) => return Ok(Tried::NoStart(format!("{name} can't be started: {why}"))),
+            Err(Failed::Late) => return Ok(Tried::Stopped(format!("{name} took too long"))),
+            Err(Failed::Cancelled) => return Ok(Tried::Stopped("cancelled".into())),
+        };
+        if o.cut {
+            return Ok(Tried::Stopped(format!("{name} printed too much")));
         }
-        return Tried::FellShort(if said.is_empty() {
-            format!("{name} can't draw it")
+        let said = crate::toast::clean(&String::from_utf8_lossy(&o.errors));
+        if !o.ok && outdated(&said) {
+            room -= o.bytes.len();
+            continue;
+        }
+        tool.set = set;
+        if !o.ok {
+            return Ok(Tried::FellShort(if said.is_empty() {
+                format!("{name} can't draw it")
+            } else {
+                format!("{name} can't draw it: {}", said.chars().take(200).collect::<String>())
+            }));
+        }
+        let drawing = Drawing::read(&o.bytes, canvas.room);
+        return Ok(if drawing.is_empty() {
+            Tried::FellShort(format!("{name} drew nothing"))
         } else {
-            format!("{name} can't draw it: {}", said.chars().take(200).collect::<String>())
+            Tried::Drew(drawing)
         });
     }
-    let drawing = Drawing::read(&o.bytes, canvas.room);
-    if drawing.is_empty() {
-        return Tried::FellShort(format!("{name} drew nothing"));
-    }
-    Tried::Drew(drawing)
+    Ok(Tried::Useless(format!(
+        "{name} can't be used here (too old?): update chafa ({HOW})"
+    )))
 }
 
 /// Whether what it says is about its options rather than the image (chafa's words, then viu's,
@@ -179,7 +254,7 @@ pub struct Drawn {
 
 /// Draw an image: with the renderer that worked last (`known`) if it's still there, else with
 /// the first one found in `path`. If that one is too old or falls short, the other one is tried;
-/// each is run once at most. One that's stopped at a limit is the end of it. When none drew it,
+/// each is run once at most, besides a start that only shows it doesn't know the options. One that's stopped at a limit is the end of it. When none drew it,
 /// the error is from the first that fell short, else from the first that's too old. `input` opens
 /// the image anew for each.
 pub fn draw(
@@ -189,25 +264,32 @@ pub fn draw(
     canvas: Canvas,
     cancel: &Cancel,
 ) -> Result<Drawn, String> {
-    let known = known.filter(|t| runnable(&t.path));
+    let known = known.filter(|t| runnable(&t.path)).map(Tool::now);
     let found = [Kind::Chafa, Kind::Viu]
         .into_iter()
         .filter(|k| known.as_ref().is_none_or(|t| t.kind != *k))
-        .filter_map(|kind| find(kind.name(), path).map(|path| Tool { kind, path }));
-    let (mut useless, mut short) = (None, None);
-    for tool in known.clone().into_iter().chain(found) {
-        let (bytes, image) = input()?;
-        match attempt(&tool, bytes, canvas, image, cancel) {
+        .filter_map(|kind| find(kind.name(), path).map(|path| Tool::new(kind, path)));
+    let (mut useless, mut short, mut usual) = (None, None, None);
+    for mut tool in known.clone().into_iter().chain(found) {
+        match attempt(&mut tool, &mut input, canvas, cancel)? {
             Tried::Drew(drawing) => {
                 return Ok(Drawn {
                     drawing,
                     kind: tool.kind,
-                    // One odd image doesn't put another renderer in the place of the usual one.
-                    keep: short.is_none().then_some(tool),
+                    // One odd image doesn't put viu in chafa's place.
+                    keep: if short.is_none() || tool.kind == Kind::Chafa {
+                        Some(tool)
+                    } else {
+                        usual
+                    },
                 });
             }
             Tried::Useless(why) => _ = useless.get_or_insert(why),
-            Tried::FellShort(why) => _ = short.get_or_insert(why),
+            Tried::FellShort(why) => {
+                short.get_or_insert(why);
+                usual = Some(tool);
+            }
+            Tried::NoStart(why) => _ = short.get_or_insert(why),
             Tried::Stopped(why) => return Err(short.unwrap_or(why)),
         }
     }
@@ -220,7 +302,6 @@ pub fn draw(
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use std::time::Instant;
 
     const PNG: &[u8] = include_bytes!("../tests/fixtures/halves.png");
     const CANVAS: Canvas = Canvas {
@@ -343,8 +424,8 @@ mod tests {
         );
         assert_eq!(
             (bin.runs("chafa").len(), bin.runs("viu").len()),
-            (2, 2),
-            "each once a time"
+            (4, 3),
+            "both sets of options each time, but viu knew the first at first"
         );
     }
 
@@ -366,7 +447,7 @@ mod tests {
             // Also when it was the one in use: it's tried once, not found again.
             bin.add("chafa", short);
             let d = bin.draw(d.keep).unwrap();
-            assert_eq!((d.kind, d.keep), (Kind::Viu, None), "{short}");
+            assert_eq!((d.kind, d.keep.map(|t| t.kind)), (Kind::Viu, Some(Kind::Chafa)));
             assert_eq!((bin.runs("chafa").len(), bin.runs("viu").len()), (3, 2));
         }
     }
@@ -390,6 +471,89 @@ mod tests {
         }
         bin.add("chafa", "exit 0");
         assert_eq!(bin.draw(None).unwrap_err(), "chafa drew nothing");
+    }
+
+    /// The start of a program that doesn't know the newer options, as they say it themselves.
+    fn rejects_newer(kind: Kind) -> &'static str {
+        match kind {
+            Kind::Chafa => "case $* in *--probe*) echo 'chafa: Unknown option --probe=off' >&2; exit 2;; esac;",
+            Kind::Viu => {
+                "case $* in *--protocol*) echo \"error: unexpected argument '--protocol' found\" >&2; exit 2;; esac;"
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_one_gets_options_it_knows() {
+        for kind in [Kind::Chafa, Kind::Viu] {
+            let (bin, name) = (Bin::new(&format!("older-{}", kind.name())), kind.name());
+            bin.add(name, &format!("{} cksum", rejects_newer(kind)));
+            let d = bin.draw(None).unwrap();
+            assert!(
+                text(&d.drawing).contains(&PNG.len().to_string()),
+                "it gets the whole image"
+            );
+            let ran = bin.runs(name);
+            assert_eq!(ran.len(), 2, "{ran:#?}");
+            match kind {
+                Kind::Chafa => assert_eq!(ran[1], ran[0].replace("--probe=off ", ""), "only what it lacks"),
+                Kind::Viu => assert_eq!(ran[1], "-b -s -w 20 -h 5 -"),
+            }
+            // The next image starts it once, with those.
+            let d = bin.draw(d.keep).unwrap();
+            assert_eq!(bin.runs(name)[2..], ran[1..], "{name}");
+            // Updated since: it may know the newer ones, and gets them first.
+            bin.add(name, "echo an updated one");
+            let d = bin.draw(d.keep).unwrap();
+            assert_eq!(text(&d.drawing), "an updated one");
+            assert_eq!(bin.runs(name)[3..], ran[..1], "{name}");
+            // The other way round too: one that's put back is found out again.
+            bin.add(name, &format!("{} echo older", rejects_newer(kind)));
+            assert_eq!(text(&bin.draw(d.keep).unwrap().drawing), "older");
+            assert_eq!(bin.runs(name)[4..], ran[..], "{name}");
+        }
+    }
+
+    #[test]
+    fn its_options_are_kept_when_it_cant_draw_one_image() {
+        let bin = Bin::new("older-short");
+        bin.add("chafa", &format!("{} exit 1", rejects_newer(Kind::Chafa)))
+            .add("viu", "echo ok");
+        let d = bin.draw(None).unwrap();
+        assert_eq!((d.kind, bin.runs("chafa").len()), (Kind::Viu, 2));
+        let d = bin.draw(d.keep).unwrap();
+        assert_eq!((d.kind, bin.runs("chafa").len()), (Kind::Viu, 3), "chafa first, once");
+    }
+
+    #[test]
+    fn limits_cover_both_sets_of_options() {
+        let bin = Bin::new("older-limits");
+        bin.add("viu", "echo ok");
+        let reject = "case $* in *--probe*) echo 'Unknown option --probe' >&2; exit 2;; esac";
+        // Neither start is over a limit, but the two are.
+        for (each, why) in [
+            ("sleep 2", "chafa took too long"),
+            ("yes | head -c 2500000", "chafa printed too much"),
+        ] {
+            bin.add("chafa", &format!("{each}; {reject}; echo ok"));
+            assert_eq!(bin.draw(None).unwrap_err(), why);
+        }
+        // Closed between the two: the second never starts.
+        bin.add("chafa", &format!("{reject}; echo ok"));
+        let (before, cancel, mut asked) = (bin.runs("chafa").len(), Cancel::default(), 0);
+        let input = || {
+            asked += 1;
+            if asked == 2 {
+                cancel.cancel();
+            }
+            png()
+        };
+        assert_eq!(
+            draw(None, bin.0.as_os_str(), input, CANVAS, &cancel).unwrap_err(),
+            "cancelled"
+        );
+        assert_eq!(bin.runs("chafa").len(), before + 1);
+        assert!(bin.runs("viu").is_empty());
     }
 
     #[test]
@@ -475,7 +639,7 @@ mod tests {
                 eprintln!("skipping: {} not installed", kind.name());
                 continue;
             };
-            let tool = Tool { kind, path: found };
+            let tool = Tool::new(kind, found);
             let drawn = draw(Some(tool), OsStr::new(""), png, CANVAS, &Cancel::default()).unwrap();
             assert_eq!(drawn.kind, kind);
             let (d, used) = (drawn.drawing, drawn.keep);
@@ -483,9 +647,17 @@ mod tests {
             // Whatever character it took, its colours are the image's: red, then blue.
             let has = |x: usize, want: [u8; 3]| {
                 let c = d.cells[2 * 20 + x];
-                [c.fg, c.bg].into_iter().flatten().any(|c| match c {
-                    ratatui::style::Color::Rgb(r, g, b) => [r, g, b].iter().zip(want).all(|(a, b)| a.abs_diff(b) < 40),
-                    _ => false,
+                [c.fg, c.bg].into_iter().flatten().any(|c| {
+                    let got = match c {
+                        ratatui::style::Color::Rgb(r, g, b) => [r, g, b],
+                        // viu takes the nearest of 256 where COLORTERM isn't set.
+                        ratatui::style::Color::Indexed(n @ 16..=231) => {
+                            let level = |n: u8| if n == 0 { 0 } else { 55 + 40 * n };
+                            [(n - 16) / 36, (n - 16) / 6 % 6, (n - 16) % 6].map(level)
+                        }
+                        _ => return false,
+                    };
+                    got.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 40)
                 })
             };
             assert!(

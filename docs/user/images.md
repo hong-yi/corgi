@@ -10,6 +10,8 @@ corgi needs [chafa](https://hpjansson.org/chafa/) or [viu](https://github.com/at
 brew install chafa      # macOS; elsewhere, use your package manager
 ```
 
+chafa 1.14 (Ubuntu 24.04 has it) and viu 1.7 are the oldest that corgi is tested with. Older ones may work; if they don't know the options corgi uses, the preview says so.
+
 It looks for them when you open the first preview, chafa first, and keeps the one that worked. Either will do. With both installed, an image that the first can't draw goes to the other, and the next image starts with chafa again. If neither can draw it, the preview says why the first couldn't. Without either, it says what to install; you don't need to restart corgi after. Only absolute folders in `PATH` are searched.
 
 They run on the machine corgi runs on, also for an image that's on another.

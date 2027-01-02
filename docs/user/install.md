@@ -144,7 +144,7 @@ What each line tells you:
 
 ## Optional: image previews
 
-[`view-image`](images.md) needs chafa or viu. On macOS: `brew install chafa`. Everything else works without them.
+[`view-image`](images.md) needs chafa (1.14 or newer) or viu (1.7 or newer). On macOS: `brew install chafa`; on Ubuntu 24.04: `sudo apt install chafa`. Everything else works without them.
 
 ## Optional: a config file
 
