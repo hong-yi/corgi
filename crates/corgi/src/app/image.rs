@@ -14,7 +14,7 @@ use super::*;
 use crate::image::Header;
 use crate::preview::{Shown, Source, View};
 use crate::process::Input;
-use crate::renderer::{Canvas, Tool};
+use crate::renderer::{Canvas, Drawn};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ const FETCH_SECS: u64 = 60;
 pub enum Update {
     /// The image itself.
     Read(Result<Vec<u8>, String>),
-    Drawn(Result<(Tool, Header, crate::image::Drawing), String>),
+    Drawn(Result<(Drawn, Header), String>),
 }
 
 impl App {
@@ -131,7 +131,7 @@ impl App {
             };
             let r = crate::renderer::draw(known, &path, input, canvas, &cancel);
             let r = match (r, header) {
-                (Ok((tool, drawing)), Some(h)) => Ok((tool, h, drawing)),
+                (Ok(drawn), Some(h)) => Ok((drawn, h)),
                 (Err(e), _) => Err(e),
                 (Ok(_), None) => Err("nothing was read".into()),
             };
@@ -150,13 +150,13 @@ impl App {
                 v.source = Source::Bytes(Arc::new(bytes));
                 self.draw_image();
             }
-            Update::Drawn(Ok((tool, h, drawing))) => {
+            Update::Drawn(Ok((drawn, h))) => {
                 let size = h.size.map(|(w, h)| format!(" · {w}x{h}")).unwrap_or_default();
                 v.shown = Shown::Image {
-                    drawing,
-                    about: format!("{}{size} · {}", h.kind, tool.kind.name()),
+                    drawing: drawn.drawing,
+                    about: format!("{}{size} · {}", h.kind, drawn.kind.name()),
                 };
-                self.image_tool = Some(tool);
+                self.image_tool = drawn.keep;
             }
             Update::Read(Err(e)) | Update::Drawn(Err(e)) => v.shown = Shown::Error(e),
         }

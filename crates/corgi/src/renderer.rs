@@ -15,6 +15,12 @@ use std::time::Duration;
 const DEADLINE: Duration = Duration::from_secs(3);
 /// The most a renderer may print: a few times what a whole big screen takes.
 const OUTPUT_MAX: usize = 4 * 1024 * 1024;
+/// How to get chafa.
+const HOW: &str = if cfg!(target_os = "macos") {
+    "brew install chafa"
+} else {
+    "your package manager has it"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -104,10 +110,12 @@ fn args(kind: Kind, canvas: Canvas, image: Header) -> Vec<String> {
 /// How one renderer did.
 enum Tried {
     Drew(Drawing),
-    /// It isn't there, or doesn't know the options: another may do.
-    Useless,
-    /// It's the image, or what came of it: another isn't tried.
-    Failed(String),
+    /// It doesn't know the options, so it's no use for any image.
+    Useless(String),
+    /// Nothing came of it this time, and why: it can't be started, or can't draw this image.
+    FellShort(String),
+    /// It was stopped at a limit, or because nobody wants the answer any more.
+    Stopped(String),
 }
 
 fn attempt(tool: &Tool, input: Input, canvas: Canvas, image: Header, cancel: &Cancel) -> Tried {
@@ -116,27 +124,29 @@ fn attempt(tool: &Tool, input: Input, canvas: Canvas, image: Header, cancel: &Ca
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let o = match process::run_with(&tool.path, &args, input, DEADLINE, OUTPUT_MAX, cancel) {
         Ok(o) => o,
-        Err(Failed::Missing | Failed::Broken(_)) => return Tried::Useless,
-        Err(Failed::Late) => return Tried::Failed(format!("{name} took too long")),
-        Err(Failed::Cancelled) => return Tried::Failed("cancelled".into()),
+        // It was there a moment ago: it's gone, or the program that runs it isn't there.
+        Err(Failed::Missing) => return Tried::FellShort(format!("{name} can't be started: not found")),
+        Err(Failed::Broken(why)) => return Tried::FellShort(format!("{name} can't be started: {why}")),
+        Err(Failed::Late) => return Tried::Stopped(format!("{name} took too long")),
+        Err(Failed::Cancelled) => return Tried::Stopped("cancelled".into()),
     };
+    if o.cut {
+        return Tried::Stopped(format!("{name} printed too much"));
+    }
     if !o.ok {
         let said = crate::toast::clean(&String::from_utf8_lossy(&o.errors));
         if outdated(&said) {
-            return Tried::Useless;
+            return Tried::Useless(format!("{name} can't be used here (too old?): update chafa ({HOW})"));
         }
-        return Tried::Failed(if said.is_empty() {
+        return Tried::FellShort(if said.is_empty() {
             format!("{name} can't draw it")
         } else {
             format!("{name} can't draw it: {}", said.chars().take(200).collect::<String>())
         });
     }
-    if o.cut {
-        return Tried::Failed(format!("{name} printed too much"));
-    }
     let drawing = Drawing::read(&o.bytes, canvas.room);
     if drawing.is_empty() {
-        return Tried::Failed(format!("{name} drew nothing"));
+        return Tried::FellShort(format!("{name} drew nothing"));
     }
     Tried::Drew(drawing)
 }
@@ -157,43 +167,53 @@ fn outdated(said: &str) -> bool {
     .any(|w| said.contains(w))
 }
 
+/// An image that was drawn.
+#[derive(Debug)]
+pub struct Drawn {
+    pub drawing: Drawing,
+    /// What drew it.
+    pub kind: Kind,
+    /// The renderer to start with for the next image (`known`), or none to look from chafa on.
+    pub keep: Option<Tool>,
+}
+
 /// Draw an image: with the renderer that worked last (`known`) if it's still there, else with
-/// the first one found in `path`. One that's missing or too old is passed over, and each is run
-/// once at most. `input` opens the image anew for each.
+/// the first one found in `path`. If that one is too old or falls short, the other one is tried;
+/// each is run once at most. One that's stopped at a limit is the end of it. When none drew it,
+/// the error is from the first that fell short, else from the first that's too old. `input` opens
+/// the image anew for each.
 pub fn draw(
     known: Option<Tool>,
     path: &OsStr,
     mut input: impl FnMut() -> Result<(Input, Header), String>,
     canvas: Canvas,
     cancel: &Cancel,
-) -> Result<(Tool, Drawing), String> {
+) -> Result<Drawn, String> {
     let known = known.filter(|t| runnable(&t.path));
     let found = [Kind::Chafa, Kind::Viu]
         .into_iter()
         .filter(|k| known.as_ref().is_none_or(|t| t.kind != *k))
         .filter_map(|kind| find(kind.name(), path).map(|path| Tool { kind, path }));
-    let mut old = Vec::new();
+    let (mut useless, mut short) = (None, None);
     for tool in known.clone().into_iter().chain(found) {
         let (bytes, image) = input()?;
         match attempt(&tool, bytes, canvas, image, cancel) {
-            Tried::Drew(d) => return Ok((tool, d)),
-            Tried::Failed(why) => return Err(why),
-            Tried::Useless => old.push(tool.kind.name()),
+            Tried::Drew(drawing) => {
+                return Ok(Drawn {
+                    drawing,
+                    kind: tool.kind,
+                    // One odd image doesn't put another renderer in the place of the usual one.
+                    keep: short.is_none().then_some(tool),
+                });
+            }
+            Tried::Useless(why) => _ = useless.get_or_insert(why),
+            Tried::FellShort(why) => _ = short.get_or_insert(why),
+            Tried::Stopped(why) => return Err(short.unwrap_or(why)),
         }
     }
-    let how = if cfg!(target_os = "macos") {
-        "brew install chafa"
-    } else {
-        "your package manager has it"
-    };
-    Err(if old.is_empty() {
-        format!("previews need chafa or viu: install chafa ({how})")
-    } else {
-        format!(
-            "{} can't be used here (too old?): update chafa ({how})",
-            old.join(" and ")
-        )
-    })
+    Err(short
+        .or(useless)
+        .unwrap_or_else(|| format!("previews need chafa or viu: install chafa ({HOW})")))
 }
 
 #[cfg(all(test, unix))]
@@ -219,16 +239,22 @@ mod tests {
             Bin(dir)
         }
 
-        /// A shell script, which also counts its runs in `<name>.runs`. A process of its own writes
-        /// it: a program another test starts while this one has the script open for writing would
-        /// have it open too, for a moment, and Linux doesn't run a file that's being written.
+        /// A shell script, which also counts its runs in `<name>.runs`.
         fn add(&self, name: &str, body: &str) -> &Bin {
-            let p = self.0.join(name);
             let runs = self.0.join(format!("{name}.runs"));
-            let text = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display());
+            self.write(
+                name,
+                &format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", runs.display()),
+            )
+        }
+
+        /// A process of its own writes it: a program another test starts while this one has the
+        /// file open for writing would have it open too, for a moment, and Linux doesn't run a
+        /// file that's being written ("Text file busy").
+        fn write(&self, name: &str, text: &str) -> &Bin {
             let wrote = std::process::Command::new("/bin/sh")
                 .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
-                .args([p.as_os_str(), OsStr::new(&text)])
+                .args([self.0.join(name).as_os_str(), OsStr::new(text)])
                 .status()
                 .unwrap();
             assert!(wrote.success());
@@ -240,7 +266,7 @@ mod tests {
             text.lines().map(str::to_string).collect()
         }
 
-        fn draw(&self, known: Option<Tool>) -> Result<(Tool, Drawing), String> {
+        fn draw(&self, known: Option<Tool>) -> Result<Drawn, String> {
             draw(known, self.0.as_os_str(), png, CANVAS, &Cancel::default())
         }
     }
@@ -264,8 +290,8 @@ mod tests {
         let bin = Bin::new("order");
         bin.add("chafa", "cat > /dev/null; echo from-chafa")
             .add("viu", "cat > /dev/null; echo from-viu");
-        let (tool, d) = bin.draw(None).unwrap();
-        assert_eq!((tool.kind, text(&d).as_str()), (Kind::Chafa, "from-chafa"));
+        let d = bin.draw(None).unwrap();
+        assert_eq!((d.kind, text(&d.drawing).as_str()), (Kind::Chafa, "from-chafa"));
         let asked = &bin.runs("chafa")[0];
         for a in [
             "--format=symbols",
@@ -279,23 +305,23 @@ mod tests {
         assert!(asked.ends_with(" -"), "the image comes on its input: {asked}");
         // viu is asked for a size that keeps the image's shape.
         std::fs::remove_file(bin.0.join("chafa")).unwrap();
-        let (tool, d) = bin.draw(Some(tool)).unwrap();
+        let d = bin.draw(d.keep).unwrap();
         assert_eq!(
-            (tool.kind, text(&d).as_str()),
+            (d.kind, text(&d.drawing).as_str()),
             (Kind::Viu, "from-viu"),
             "the one that's gone is looked for again"
         );
         assert_eq!(bin.runs("viu"), ["--protocol blocks --static -w 20 -h 5 -"]);
         // The one that worked stays in use.
         bin.add("chafa", "echo again");
-        assert_eq!(bin.draw(Some(tool)).unwrap().0.kind, Kind::Viu);
+        assert_eq!(bin.draw(d.keep).unwrap().kind, Kind::Viu);
     }
 
     #[test]
     fn it_reads_the_image() {
         let bin = Bin::new("reads");
         bin.add("chafa", "cksum");
-        let said = text(&bin.draw(None).unwrap().1);
+        let said = text(&bin.draw(None).unwrap().drawing);
         assert!(said.contains(&PNG.len().to_string()), "{said}");
     }
 
@@ -304,13 +330,17 @@ mod tests {
         let bin = Bin::new("old");
         bin.add("chafa", "echo 'chafa: Unknown option --probe=off' >&2; exit 2")
             .add("viu", "echo ok");
-        assert_eq!(bin.draw(None).unwrap().0.kind, Kind::Viu);
+        let d = bin.draw(None).unwrap();
+        assert_eq!((d.kind, d.keep.map(|t| t.kind)), (Kind::Viu, Some(Kind::Viu)));
         bin.add(
             "viu",
             "echo \"error: Found argument '--protocol' which wasn't expected\" >&2; exit 1",
         );
         let e = bin.draw(None).unwrap_err();
-        assert!(e.contains("chafa and viu can't be used here (too old?)"), "{e}");
+        assert!(
+            e.starts_with("chafa can't be used here (too old?): update chafa"),
+            "{e}"
+        );
         assert_eq!(
             (bin.runs("chafa").len(), bin.runs("viu").len()),
             (2, 2),
@@ -318,26 +348,72 @@ mod tests {
         );
     }
 
+    /// What a renderer that can't read the image does, or one that reads it and draws nothing.
+    const SHORT: [&str; 2] = ["echo 'Unknown file format' >&2; exit 2", "exit 0"];
+
     #[test]
-    fn a_broken_image_is_tried_once() {
+    fn when_the_first_falls_short_the_other_draws() {
+        for (n, short) in SHORT.into_iter().enumerate() {
+            let bin = Bin::new(&format!("short{n}"));
+            bin.add("chafa", short).add("viu", "echo ok");
+            let d = bin.draw(None).unwrap();
+            assert_eq!((d.kind, text(&d.drawing).as_str()), (Kind::Viu, "ok"), "{short}");
+            assert_eq!((bin.runs("chafa").len(), bin.runs("viu").len()), (1, 1));
+            // The next image starts with the default again.
+            bin.add("chafa", "echo better");
+            let d = bin.draw(d.keep).unwrap();
+            assert_eq!((d.kind, text(&d.drawing).as_str()), (Kind::Chafa, "better"), "{short}");
+            // Also when it was the one in use: it's tried once, not found again.
+            bin.add("chafa", short);
+            let d = bin.draw(d.keep).unwrap();
+            assert_eq!((d.kind, d.keep), (Kind::Viu, None), "{short}");
+            assert_eq!((bin.runs("chafa").len(), bin.runs("viu").len()), (3, 2));
+        }
+    }
+
+    #[test]
+    fn when_both_fall_short_the_first_says_why() {
         let bin = Bin::new("broken");
         bin.add(
             "chafa",
-            "printf 'chafa: Failed to open: \\033[31mUnknown file format\\n' >&2; exit 2",
-        )
-        .add("viu", "echo ok");
-        let e = bin.draw(None).unwrap_err();
-        assert!(e.starts_with("chafa can't draw it: chafa: Failed to open"), "{e}");
-        assert!(!e.contains('\u{1b}'), "{e:?}");
-        assert_eq!((bin.runs("chafa").len(), bin.runs("viu").len()), (1, 0));
+            "printf 'Failed to open: \\033[31mUnknown file format\\n' >&2; exit 2",
+        );
+        for (n, second) in ["exit 0", "echo 'no such thing' >&2; exit 1", "yes | head -c 5000000"]
+            .into_iter()
+            .enumerate()
+        {
+            bin.add("viu", second);
+            let e = bin.draw(None).unwrap_err();
+            assert!(e.starts_with("chafa can't draw it: Failed to open"), "{e}");
+            assert!(!e.contains('\u{1b}'), "{e:?}");
+            assert_eq!((bin.runs("chafa").len(), bin.runs("viu").len()), (n + 1, n + 1));
+        }
         bin.add("chafa", "exit 0");
         assert_eq!(bin.draw(None).unwrap_err(), "chafa drew nothing");
+    }
+
+    #[test]
+    fn one_that_cant_be_started_isnt_called_old() {
+        let bin = Bin::new("start");
+        // What should run it isn't there, or isn't a program.
+        for (text, why) in [("#!/no/such/shell\n", "not found"), ("#!/\n", "Permission denied")] {
+            bin.write("chafa", text);
+            let _ = std::fs::remove_file(bin.0.join("viu"));
+            let e = bin.draw(None).unwrap_err();
+            assert!(e.starts_with(&format!("chafa can't be started: {why}")), "{e}");
+            bin.add("viu", "echo ok");
+            let d = bin.draw(None).unwrap();
+            assert_eq!((d.kind, d.keep), (Kind::Viu, None), "it may start next time");
+        }
     }
 
     #[test]
     fn limits_hold() {
         let bin = Bin::new("limits");
         bin.add("chafa", "yes | head -c 5000000").add("viu", "echo ok");
+        assert_eq!(bin.draw(None).unwrap_err(), "chafa printed too much");
+        // Also when it fails after that: a limit is the end, and viu isn't tried.
+        bin.add("chafa", "yes | head -c 5000000; exit 2");
         assert_eq!(bin.draw(None).unwrap_err(), "chafa printed too much");
         // Too slow, with a child of its own: both are gone after.
         bin.add(
@@ -400,8 +476,9 @@ mod tests {
                 continue;
             };
             let tool = Tool { kind, path: found };
-            let (used, d) = draw(Some(tool), OsStr::new(""), png, CANVAS, &Cancel::default()).unwrap();
-            assert_eq!(used.kind, kind);
+            let drawn = draw(Some(tool), OsStr::new(""), png, CANVAS, &Cancel::default()).unwrap();
+            assert_eq!(drawn.kind, kind);
+            let (d, used) = (drawn.drawing, drawn.keep);
             assert_eq!((d.cols, d.rows), (20, 5), "{kind:?}");
             // Whatever character it took, its colours are the image's: red, then blue.
             let has = |x: usize, want: [u8; 3]| {
@@ -418,7 +495,7 @@ mod tests {
             );
             // A PNG with nothing after its size: refused, or nothing comes of it.
             let junk = || Ok((Input::Bytes(Arc::new(PNG[..40].to_vec())), crate::image::header(PNG)?));
-            let e = draw(Some(used), OsStr::new(""), junk, CANVAS, &Cancel::default()).unwrap_err();
+            let e = draw(used, OsStr::new(""), junk, CANVAS, &Cancel::default()).unwrap_err();
             assert!(
                 e.contains("can't draw it") || e.contains("drew nothing"),
                 "{kind:?}: {e}"

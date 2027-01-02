@@ -190,6 +190,9 @@ machine.exec ─ bytes ─┘    header checked    own process     characters an
 - What a renderer prints is data. `Drawing::read` keeps characters one column wide, line breaks and `ESC [ … m`
   colours, in a grid that fits; every other sequence is dropped with its contents. Nothing goes to the host terminal
   or a pane as it came.
+- `renderer::draw` starts with the renderer that worked last, else chafa. One that's too old or can't draw the image
+  is followed by the other, each run once at most; one stopped at a limit isn't. Only a renderer that drew without
+  another falling short first is remembered, so one odd image doesn't change the default.
 - Closing or replacing a preview drops its `View`, which kills the renderer's process group there and then. SIGTERM
   ends corgi without that: a renderer that's drawing then finishes by itself.
 - A pane's machine decides where a path is read (`App::view_image`); a remote one never falls back to this disk.

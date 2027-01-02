@@ -10,7 +10,7 @@ corgi needs [chafa](https://hpjansson.org/chafa/) or [viu](https://github.com/at
 brew install chafa      # macOS; elsewhere, use your package manager
 ```
 
-It looks for them when you open the first preview, chafa first, and keeps the one that worked. Without either, the preview says what to install; you don't need to restart corgi after. Only absolute folders in `PATH` are searched.
+It looks for them when you open the first preview, chafa first, and keeps the one that worked. Either will do. With both installed, an image that the first can't draw goes to the other, and the next image starts with chafa again. If neither can draw it, the preview says why the first couldn't. Without either, it says what to install; you don't need to restart corgi after. Only absolute folders in `PATH` are searched.
 
 They run on the machine corgi runs on, also for an image that's on another.
 
@@ -50,7 +50,7 @@ The clipboard and dropped files are always this machine's.
 - PNG, JPEG, GIF (its first frame) and WebP, recognised by their content.
 - Files of up to 32 MB here; 8 MB from the clipboard or another machine.
 - 10,000 pixels a side, and 50 million in all.
-- 3 seconds to draw.
+- 3 seconds for a program to draw it. One that takes longer, or prints too much, is stopped, and the other isn't tried.
 
 ## Programs that print images
 

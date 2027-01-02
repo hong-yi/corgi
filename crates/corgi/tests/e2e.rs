@@ -3555,7 +3555,8 @@ fn an_image_is_shown_over_everything() {
     let s = h.wait_for(&format!("img-{real}-{room}"), 10);
     assert!(s.iter().any(|l| l.contains("my shots/it's 1.png ┐")), "{s:#?}");
     assert!(
-        s.iter().any(|l| l.contains(" PNG · 64x32 · chafa · Esc closes ")),
+        s.iter()
+            .any(|l| l.contains(" PNG · 64x32 · ") && l.contains(" · Esc closes ")),
         "{s:#?}"
     );
     assert!(s.iter().any(|l| l.contains(" POPUP ")), "{s:#?}");
@@ -3663,19 +3664,25 @@ fn renderers_that_fail_say_why_and_never_stay() {
     show(&mut h, "PNG · 64x32 · viu");
     assert_eq!(bin.runs("chafa").len(), 1, "the one that worked is kept");
     assert_eq!(bin.runs("viu")[0], "--protocol blocks --static -w 64 -h 16 -");
-    // It goes: chafa is looked for again, and kept. Then an image it can't read: viu isn't asked.
+    // It goes: chafa is looked for again, and kept. Then an image it can't read: viu is asked too,
+    // for that one only.
     std::fs::remove_file(bin.0.join("viu")).unwrap();
     bin.add("chafa", "cat > /dev/null; echo chafa-drew");
     show(&mut h, "chafa-drew");
-    bin.add("viu", "echo no")
+    bin.add("viu", "cat > /dev/null; echo viu-instead")
         .add("chafa", "echo 'chafa: Unknown file format' >&2; exit 2");
-    let asked = bin.runs("viu").len();
+    show(&mut h, "viu-instead");
+    let asked = (bin.runs("chafa").len(), bin.runs("viu").len());
+    bin.add("viu", "echo 'viu: no' >&2; exit 1");
     show(&mut h, "chafa can't draw it: chafa: Unknown file format");
-    assert_eq!(bin.runs("viu").len(), asked);
+    let now = (bin.runs("chafa").len(), bin.runs("viu").len());
+    assert_eq!(now, (asked.0 + 1, asked.1 + 1), "each once, chafa still first");
+    // At a limit nothing else is tried.
     bin.add("chafa", "yes | head -c 6000000");
     show(&mut h, "chafa printed too much");
     bin.add("chafa", "sleep 41.5");
     show(&mut h, "chafa took too long");
+    assert_eq!(bin.runs("viu").len(), now.1);
 
     // Slow ones, each with a child: closed, replaced by a dropped file, and left by detaching.
     let pids = core.dir.join("pids");

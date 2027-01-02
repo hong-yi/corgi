@@ -70,6 +70,7 @@ It knows which terminal it runs in from `HC_TERMINAL_ID` (set by core), confirme
 
 - **`view-image` says it needs chafa or viu.** Install one on the machine corgi runs on (`brew install chafa` on macOS). If you have one and it still says so, corgi was started with another `PATH`: compare it with your shell's.
 - **"can't be used here (too old?)".** Your chafa or viu doesn't know the options corgi uses. Update it; chafa 1.18 and viu 1.8 work.
+- **"can't be started".** The system wouldn't run your chafa or viu, and the message ends with its reason. Run it in a shell, and install it again if it fails there too.
 - **An image a program prints in a pane is blank.** Panes don't show images. Use `view-image`, or `chafa -f symbols`. See [view images](images.md#programs-that-print-images).
 
 ## A pane stuck on a message
