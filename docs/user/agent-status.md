@@ -33,7 +33,7 @@ Whether an agent reports at all depends on the agent and its herdr-core integrat
 | **working** | `working` | It is busy with a turn. |
 | **done** | `done` or `idle`, with a turn you haven't seen | It finished a turn while you were looking elsewhere. |
 | **idle** | `done` or `idle`, already seen | It finished, and you have seen the result. |
-| **unknown** | anything else | It reported a state corgi doesn't know. |
+| **unknown** | unrecognized state or no first report | It reported a state corgi doesn't know, or a labeled Codex worker hasn't reported yet. |
 
 A pane that never reported has no status. It is not listed as an agent, and it gets no dot. Its breadcrumbs row still shows a muted spinner while a command runs in it.
 
@@ -111,9 +111,11 @@ A worker's status differs in one way: it is never **done**. A finished turn is f
 
 Going to a worker (a click, `Enter`, `C-b a`, its toast) opens it in a popup over the panes. What you type goes to it. `C-b x` hides the popup and leaves the worker running. To give it a window instead, run `corgi attach <address>`.
 
-Core ends an agent's workers when its terminal ends, unless they were started with `--outlive-parent`. Before you close a pane, corgi lists the agents started from it.
+**Before the first status**, a Codex worker with a task label appears as **unknown** (`·`). It may be waiting for folder trust even when “Needs you” is empty. Press `C-b w`, expand the lead's window with `→`, select the worker by its task label and press `Enter`. Review the folder and answer the prompt yourself. corgi never approves trust automatically.
 
-Programs that report no status, such as a build an agent runs in the background, aren't listed.
+Other programs that report no status, such as a build an agent runs in the background, aren't listed.
+
+Core ends an agent's workers when its terminal ends, unless they were started with `--outlive-parent`. Before you close a pane, corgi lists the agents started from it.
 
 ## Jump to an agent
 

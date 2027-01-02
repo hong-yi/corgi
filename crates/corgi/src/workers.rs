@@ -137,7 +137,9 @@ mod tests {
 
     #[test]
     fn codex_is_selectable_under_its_lead_before_its_first_status() {
+        use crate::chooser::{Chooser, Outcome};
         use crate::tree::{self, Role, Target};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         use std::collections::HashMap;
 
         let mut d = Doc::new();
@@ -166,7 +168,16 @@ mod tests {
             addr: "t119".into(),
         };
         let mut fold = tree::Fold::default();
-        fold.open_windows.insert("w1".into());
+        let folded = tree::rows(&i, &fold, "");
+        let window = folded.last().unwrap();
+        assert!(window.foldable && !window.open);
+        assert_eq!(
+            tree::rows(&i, &fold, "parser").last().unwrap().target.as_ref(),
+            Some(&target)
+        );
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut chooser = Chooser::new(window.target.clone());
+        chooser.key(&key(KeyCode::Right), &folded, &mut fold);
         let rows = tree::rows(&i, &fold, "");
         let row = rows.last().unwrap();
         assert_eq!(row.target.as_ref(), Some(&target));
@@ -176,6 +187,8 @@ mod tests {
         assert!(!crate::sidebar::needs_you(row.state));
         assert_eq!(rows[0].waiting, 0);
         assert_eq!(tree::agents(&i).last().unwrap().target.as_ref(), Some(&target));
+        chooser.key(&key(KeyCode::Down), &rows, &mut fold);
+        assert_eq!(chooser.key(&key(KeyCode::Enter), &rows, &mut fold), Outcome::Go(target));
     }
 
     #[test]
@@ -214,6 +227,12 @@ mod tests {
         let mut t = starting_codex();
         t.foreground.as_mut().unwrap().name = "zsh".into();
         assert_eq!(state(&t), None);
+        t.pid = Some(42);
+        t.status = Some(hc_proto::Status {
+            state: "blocked".into(),
+            ..Default::default()
+        });
+        assert_eq!(state(&t), None, "stale report after returning to the shell");
         for program in ["sh", "sleep", "my-codex"] {
             let mut t = starting_codex();
             t.argv = vec![program.into(), "codex".into()];

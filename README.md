@@ -168,6 +168,10 @@ to visible `hc` workers. It asks Codex to run independent parts in parallel (up 
 before starting dependent work. Claude Code can handle quick changes itself. Both use the
 agent’s normal permissions. The lead brief guides behavior and provides no sandbox.
 
+If a Codex worker pauses before its first status, press `C-b w`, expand the lead’s window with `→`
+and press `Enter` on the [worker’s task](docs/user/agent-status.md#agents-started-by-an-agent).
+Check the folder before answering any trust prompt. corgi never approves it for you.
+
 A persona tells a worker how to work, what it must avoid and what to report. corgi comes with six.
 
 | Persona | For | Limits |
