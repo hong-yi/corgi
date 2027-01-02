@@ -4045,29 +4045,48 @@ exec perl -e '
 #[cfg(feature = "fixture-providers")]
 #[test]
 fn managed_cli_follow_up_shares_one_report_only_after_approval() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 
     let scratch = tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
-    let Some(core) = Core::start_in(
+    let core = Core::start_in(
         &format!("fu{}", std::process::id()),
         scratch.path().canonicalize().unwrap(),
-    ) else {
-        return;
-    };
+    )
+    .expect("hc is required for the fixture handoff test");
     // Keep the probed binary fixed even if another build replaces target/debug/corgi.
     let binary = core.dir.join("corgi");
     std::fs::copy(env!("CARGO_BIN_EXE_corgi"), &binary).unwrap();
-    // The core itself must start without inherited credentials or provider paths.
+    // Resolve hc before clearing PATH. Only the fixtures belong on the runner's PATH.
     let hc = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|dir| dir.join(hc_bin()))
         .find(|p| p.is_file())
+        .unwrap()
+        .canonicalize()
         .unwrap();
-    std::os::unix::fs::symlink(hc.canonicalize().unwrap(), core.dir.join("hc")).unwrap();
+    let bin = core.dir.join("bin");
+    let home = core.dir.join("home");
+    let tmp = core.dir.join("tmp");
+    for dir in [&bin, &home, &tmp] {
+        std::fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
+    }
+    // Use the session socket under XDG_RUNTIME_DIR so Core::drop targets it too.
+    let socket = core.dir.join(format!("r/herdr-core/e{}.sock", core.id));
+    let command = |program: &std::path::Path| {
+        let mut cmd = Command::new(program);
+        cmd.current_dir(&core.dir)
+            .env_clear()
+            .envs(core.env())
+            .env("SHELL", core.shell())
+            .env("HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("PATH", &bin);
+        cmd
+    };
     let fixture = |name: &str, script: &str| {
-        let exe = core.dir.join(name);
+        let exe = bin.join(name);
         std::fs::write(&exe, script).unwrap();
         std::fs::set_permissions(exe, std::fs::Permissions::from_mode(0o700)).unwrap();
     };
@@ -4098,15 +4117,11 @@ printf '%s\n' '{"type":"thread.started","thread_id":"check-session"}' '{"type":"
 "#,
     );
     let run = |args: &[&str], input: &str, code| {
-        let mut child = Command::new(&binary)
-            .current_dir(&core.dir)
+        let mut child = command(&binary)
+            .arg("--socket")
+            .arg(&socket)
             .arg("task")
             .args(args)
-            .env_clear()
-            .envs(core.env())
-            .env("SHELL", core.shell())
-            .env("HOME", &core.dir)
-            .env("PATH", &core.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -4127,14 +4142,29 @@ printf '%s\n' '{"type":"thread.started","thread_id":"check-session"}' '{"type":"
             if state == "succeeded" {
                 return snapshot["requests"].take();
             }
-            assert!(state != "failed" && Instant::now() < end, "request {n} did not succeed");
+            if state == "failed" {
+                // Never print a report, prompt, or the runner's environment.
+                let report = snapshot["requests"][n - 1]["tasks"][0]["report"].as_str().unwrap_or("");
+                let cause = match report {
+                    "fixture PATH must contain only the isolated fixture directory" => "unexpected runner PATH",
+                    "expected an absolute private fixture directory" => "unsafe fixture directory",
+                    "missing or unsafe provider fixture" => "missing or unsafe fixture",
+                    "Cannot isolate provider working directory" => "working directory isolation",
+                    "cannot launch local provider" => "fixture launch",
+                    _ if report.contains("exited unsuccessfully") => "fixture exited unsuccessfully",
+                    _ if report.contains("invalid") => "invalid result",
+                    _ => "unknown failure",
+                };
+                panic!("request {n} failed ({cause})");
+            }
+            assert!(Instant::now() < end, "request {n} timed out");
             std::thread::sleep(Duration::from_millis(100));
         }
     };
     let probes = run(&["providers"], "", 0);
     for name in ["claude", "codex"] {
         assert!(
-            core.dir.join(format!("{name}.probe")).is_file(),
+            bin.join(format!("{name}.probe")).is_file(),
             "missing {name} fixture probe"
         );
         assert!(
@@ -4145,6 +4175,14 @@ printf '%s\n' '{"type":"thread.started","thread_id":"check-session"}' '{"type":"
                 .any(|p| p["provider"] == name && p["available"] == true)
         );
     }
+    // hc 0.1.23 auto-starts through a login environment on `hc connect`, adding
+    // directories to PATH. Start explicitly and use only this core's socket.
+    let start = command(&hc).args(["server", "start", "--json"]).output().unwrap();
+    assert!(start.status.success(), "could not start the isolated fixture core");
+    assert!(socket.symlink_metadata().unwrap().file_type().is_socket());
+    let status: serde_json::Value = serde_json::from_slice(&start.stdout).expect("expected a core status");
+    let id = status["core"]["id"].as_str().expect("missing fixture core ID");
+    assert!(run(&["health"], "", 0)["core_id"] == id, "wrong fixture core");
     run(&["create", "--name", "test"], "", 0);
     run(&["create", "--name", "other"], "", 0);
     run(
