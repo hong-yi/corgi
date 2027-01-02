@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "corgi-adapters"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "rustix",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "corgi-store"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "corgi-tasks",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "corgi-supervisor"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "corgi-tasks"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "corgi-tui"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "corgi-vt"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "bindgen",
 ]
@@ -721,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "hc-proto"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "corgi-vt",
  "serde",
