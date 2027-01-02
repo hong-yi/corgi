@@ -331,8 +331,8 @@ struct App {
     /// how many in a row), for double and triple clicks.
     press: Option<copymode::Press>,
     last_click: Option<(Instant, (u16, u16), u8)>,
-    /// The pane a button was pressed in for its program (its drag and release go there too).
-    grab: Option<String>,
+    /// The buttons pressed in a pane for its program (their drag and release go there too).
+    grab: Option<mouse::Grab>,
     /// An image paste is on its way to core.
     uploading: bool,
     /// How many jobs image previews have had: each one's number.
@@ -1681,6 +1681,7 @@ impl App {
 
     fn input_event(&mut self, ev: Event) {
         self.end_timed_mode(&ev);
+        self.back_to_popup();
         match ev {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 if self.window().is_none() && !matches!(self.mode, Mode::Managed(_)) {
@@ -1710,16 +1711,28 @@ impl App {
             Event::Mouse(m) => {
                 let at = ratatui::layout::Position::new(m.column, m.row);
                 // A program that asked for the mouse gets it (Shift held: corgi's).
-                if matches!(self.mode, Mode::Normal) && self.sidebar_focus.is_none() && self.mouse_to_program(m) {
+                let popup = matches!(self.mode, Mode::Popup);
+                let panes = matches!(self.mode, Mode::Normal) && self.sidebar_focus.is_none();
+                if (popup || panes) && self.mouse_to_program(m) {
                     return;
                 }
-                // Right-click: the action menu for what's under it.
-                if let MouseEventKind::Down(MouseButton::Right) = m.kind {
+                // Right-click: the action menu for what's under it, unless a popup covers that.
+                let covered = self.popup_box().is_some_and(|(outer, _)| outer.contains(at));
+                if let MouseEventKind::Down(MouseButton::Right) = m.kind
+                    && !covered
+                {
+                    if popup {
+                        // A button held in the popup would be let go over the menu.
+                        self.end_press();
+                    }
                     self.right_click(at);
                     return;
                 }
                 // A popup keeps the mouse from what's under it.
-                if let Mode::Popup = self.mode {
+                if popup {
+                    return self.popup_mouse(m);
+                }
+                if self.popup.is_some() && !matches!(self.mode, Mode::Menu(..) | Mode::Dialog(_)) {
                     return;
                 }
                 // Selecting with the mouse (in a pane, or in copy mode).
@@ -1774,9 +1787,7 @@ impl App {
                         }
                         self.sync();
                     }
-                    MouseEventKind::ScrollUp => self.panes.get_mut(&id).into_iter().for_each(|p| p.vt.scroll(-3)),
-                    MouseEventKind::ScrollDown => self.panes.get_mut(&id).into_iter().for_each(|p| p.vt.scroll(3)),
-                    _ => {}
+                    kind => self.wheel(&id, kind),
                 }
             }
             _ => {}

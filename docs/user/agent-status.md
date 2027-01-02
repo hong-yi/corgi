@@ -109,7 +109,7 @@ An agent can start others through core, for example with `hc run --bg claude "�
 
 A worker's status differs in one way: it is never **done**. A finished turn is for the agent that started it to look at, so it shows as idle and makes no toast. When a worker is **blocked** it needs you like any other: it is in "Needs you", shows a toast, counts in its window's and workspace's state, and `C-b a` goes to it.
 
-Going to a worker (a click, `Enter`, `C-b a`, its toast) opens it in a popup over the panes. What you type goes to it. `C-b x` hides the popup and leaves the worker running. To give it a window instead, run `corgi attach <address>`.
+Going to a worker (a click, `Enter`, `C-b a`, its toast) opens it in a popup over the panes. What you type goes to it, and so does [the mouse](mouse.md#popups) if its program uses it. `C-b x` hides the popup and leaves the worker running. To give it a window instead, run `corgi attach <address>`.
 
 **Before the first status**, a Codex worker with a task label appears as **unknown** (`·`). It may be waiting for folder trust even when “Needs you” is empty. Press `C-b w`, expand the lead's window with `→`, select the worker by its task label and press `Enter`. Review the folder and answer the prompt yourself. corgi never approves trust automatically.
 

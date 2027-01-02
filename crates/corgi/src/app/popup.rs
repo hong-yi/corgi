@@ -56,20 +56,37 @@ pub struct Ask {
     pub toggle: Option<String>,
 }
 
+/// A popup's box and what's inside its border, centred on the screen `s`.
+fn rects_on(s: Rect, width: Size, height: Size) -> (Rect, Rect) {
+    let w = width.of(s.width).clamp(10.min(s.width), s.width);
+    let h = height.of(s.height).clamp(5.min(s.height), s.height);
+    let outer = crate::ui::centered(s, w, h);
+    let inner = Rect::new(
+        outer.x + 1,
+        outer.y + 1,
+        outer.width.saturating_sub(2),
+        outer.height.saturating_sub(2),
+    );
+    (outer, inner)
+}
+
 impl App {
-    /// The popup's box and what's inside it, centred on the screen.
+    /// The box of a popup this size, and what's inside its border.
     fn popup_rects(&self, width: Size, height: Size) -> (Rect, Rect) {
-        let s = self.screen;
-        let w = width.of(s.width).clamp(10.min(s.width), s.width);
-        let h = height.of(s.height).clamp(5.min(s.height), s.height);
-        let outer = crate::ui::centered(s, w, h);
-        let inner = Rect::new(
-            outer.x + 1,
-            outer.y + 1,
-            outer.width.saturating_sub(2),
-            outer.height.saturating_sub(2),
-        );
-        (outer, inner)
+        rects_on(self.screen, width, height)
+    }
+
+    /// The open popup's box, and what's inside its border.
+    pub(super) fn popup_box(&self) -> Option<(Rect, Rect)> {
+        self.popup.as_ref().map(|p| self.popup_rects(p.width, p.height))
+    }
+
+    /// What was over the popup (a menu, a dialog) is gone: it has the keys and the mouse again,
+    /// not the pane behind it.
+    pub(super) fn back_to_popup(&mut self) {
+        if self.popup.is_some() && matches!(self.mode, Mode::Normal) {
+            self.mode = Mode::Popup;
+        }
     }
 
     pub(super) fn open_popup(&mut self, ask: Ask) {
@@ -124,6 +141,7 @@ impl App {
                 return;
             }
         }
+        self.end_press();
         self.popup = Some(Popup {
             addr: addr.clone(),
             width: ask.width,
@@ -191,6 +209,7 @@ impl App {
 
     /// A `-P` popup, or a worker peeked at, out of sight: its pane goes, its terminal stays in core.
     pub(super) fn hide_popup(&mut self) {
+        self.end_press();
         let Some(p) = self.popup.take() else { return };
         if let Some(pane) = self.panes.get_mut(&p.addr) {
             pane.focus(false);
@@ -234,6 +253,7 @@ impl App {
         if self.popup.as_ref().is_some_and(|p| p.peek) {
             return self.hide_popup();
         }
+        self.end_press();
         let Some(p) = self.popup.take() else { return };
         self.panes.remove(&p.addr);
         if let Some(t) = self.terminals.get(&p.addr) {
@@ -400,5 +420,20 @@ impl App {
             tmp: Some(file),
             toggle: None,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_popup_is_centred_with_its_contents_inside_the_border() {
+        let (outer, inner) = rects_on(Rect::new(0, 0, 100, 30), Size::Percent(50), Size::Cells(12));
+        assert_eq!(outer, Rect::new(25, 9, 50, 12));
+        assert_eq!(inner, Rect::new(26, 10, 48, 10));
+        // A screen with no room for the contents: nothing inside, and nothing to click.
+        let (_, inner) = rects_on(Rect::new(0, 0, 2, 2), Size::Percent(90), Size::Percent(90));
+        assert!(inner.is_empty());
     }
 }

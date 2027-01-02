@@ -5,6 +5,11 @@ see [docs/dev/release.md](docs/dev/release.md) for how entries are written.
 
 ## [Unreleased]
 
+### Fixed
+
+- The mouse now works in [popups](docs/user/mouse.md#popups), including the one a worker opens in: clicks, drags and the wheel go to its program if it uses the mouse, and otherwise the wheel scrolls the popup's history.
+- A right-click on a popup no longer opens the menu of what's behind it. When you close a menu opened beside a popup, the popup has the keys again, not the pane behind it.
+
 ## [1.1.2] - 2027-01-02
 
 ### Added

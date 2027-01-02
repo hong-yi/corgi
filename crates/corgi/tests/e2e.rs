@@ -3937,6 +3937,270 @@ fn the_mouse_works_after_a_repeatable_key() {
     assert_eq!(h.wait_exit(5), 0);
 }
 
+/// A program for the mouse tests: turns on `modes` (mouse reports), says its size, and prints
+/// every report it gets on a line of its own, `name` first and ESC as E. `q` ends it.
+fn mouse_program(core: &Core, name: &str, modes: &str) -> String {
+    let file = core.dir.join(format!("{name}.pl"));
+    std::fs::write(
+        &file,
+        format!(
+            "$|=1; system('stty -echo -icanon'); print \"{modes}\"; print \"{name}-ready \", `stty size`;\n\
+             while (sysread(STDIN, $b, 1)) {{ last if $b eq 'q'; $s .= $b;\n\
+             if ($s =~ /^\\e\\[<[\\d;]+[Mm]$/ or $s =~ /^\\e\\[[A-D]$/ or $s =~ /^[^\\e]$/) \
+             {{ $s =~ s/\\e/E/; print \"{name}:$s\\n\"; $s = '' }} }}\n"
+        ),
+    )
+    .unwrap();
+    format!("perl {}", file.display())
+}
+
+const SGR_MOUSE: &str = "\\e[?1002h\\e[?1006h";
+const SGR_MOTION: &str = "\\e[?1003h\\e[?1006h";
+
+/// A mouse report to corgi, at a cell of its screen counted from 0.
+fn mouse(b: u8, (x, y): (u16, u16), end: char) -> String {
+    format!("\x1b[<{b};{};{}{end}", x + 1, y + 1)
+}
+
+/// The popup's top left cell inside its border: where `name` said it was ready.
+fn inside(h: &Corgi, name: &str) -> (u16, u16) {
+    let what = format!("{name}-ready");
+    let s = h.wait_for(&what, 10);
+    std::thread::sleep(Duration::from_millis(200));
+    let (y, line) = s.iter().enumerate().find(|(_, l)| l.contains(&what)).unwrap();
+    let x = line[..line.find(&what).unwrap()].chars().count();
+    (x as u16, y as u16)
+}
+
+/// What's on the screen from `name`'s program: its reports, in order.
+fn reports(h: &Corgi, name: &str) -> Vec<String> {
+    let mark = format!("{name}:");
+    h.screen()
+        .iter()
+        .filter_map(|l| l.split(&mark).nth(1))
+        .map(|l| l.split(['│', ' ']).next().unwrap_or("").to_string())
+        .collect()
+}
+
+/// Waits until `name`'s program has reported exactly `want`, and a moment more for anything extra.
+fn reported(h: &Corgi, name: &str, want: &[&str]) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while reports(h, name).len() < want.len() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(reports(h, name), want, "{name}:\n{}", h.screen().join("\n"));
+}
+
+fn until_gone(h: &Corgi, what: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while h.screen().iter().any(|l| l.contains(what)) {
+        assert!(Instant::now() < end, "{what} stayed:\n{}", h.screen().join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A worker's popup, opened by clicking its row in the sidebar, gives its program the mouse.
+#[test]
+fn a_workers_popup_takes_the_mouse() {
+    let Some(core) = Core::start("wm") else { return };
+    core.config("[notifications]\nenabled = false\n");
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("Workspaces", 10);
+    h.wait_for("$", 10);
+    let lead = live(&core)[0].clone();
+    let status = "\\e]7501;state=blocked:app=helper:msg=QWxsb3cgcm0/\\e\\\\";
+    mouse_program(&core, "wrk", &format!("{status}{SGR_MOTION}"));
+    let file = core.dir.join("wrk.pl");
+    core.hc(&[
+        "run",
+        "--bg",
+        "--no-notify",
+        "--parent",
+        &lead,
+        "perl",
+        file.to_str().unwrap(),
+    ]);
+    let s = h.wait_for("↳", 10);
+    let (y, line) = s.iter().enumerate().find(|(_, l)| l.contains("↳")).unwrap();
+    let row = (line.chars().position(|c| c == '↳').unwrap() as u16 + 2, y as u16);
+    h.typ(&mouse(0, row, 'M'));
+    let (x, y) = inside(&h, "wrk");
+    h.wait_for(" POPUP ", 10);
+    // The click that opened it is let go over the popup: not the worker's.
+    h.typ(&mouse(0, row, 'm'));
+    h.typ(&mouse(0, (x + 4, y + 2), 'M'));
+    h.typ(&mouse(32, (x + 6, y + 3), 'M'));
+    h.typ(&mouse(0, (x + 6, y + 3), 'm'));
+    h.typ(&mouse(35, (x + 7, y + 3), 'M'));
+    h.typ(&mouse(65, (x, y), 'M'));
+    // Ctrl, and the right button.
+    h.typ(&(mouse(18, (x + 1, y), 'M') + &mouse(18, (x + 1, y), 'm')));
+    reported(
+        &h,
+        "wrk",
+        &[
+            "E[<0;5;3M",
+            "E[<32;7;4M",
+            "E[<0;7;4m",
+            "E[<35;8;4M",
+            "E[<65;1;1M",
+            "E[<18;2;1M",
+            "E[<18;2;1m",
+        ],
+    );
+    // Hidden with a button held: the worker hears it let go, where the pointer was last. It's
+    // opened again from the sidebar's agents list, which a click opens it from too.
+    h.typ(&mouse(0, (x + 2, y + 1), 'M'));
+    h.wait_for("E[<0;3;2M", 10);
+    h.typ("\x02x");
+    until_gone(&h, "wrk-ready");
+    h.typ(&mouse(0, (x + 2, y + 1), 'm'));
+    let s = h.screen();
+    let (y, line) = s.iter().enumerate().rfind(|(_, l)| l.contains("↳")).unwrap();
+    let agent = (line.chars().position(|c| c == '↳').unwrap() as u16 + 2, y as u16);
+    assert_ne!(agent, row, "{}", s.join("\n"));
+    h.typ(&(mouse(0, agent, 'M') + &mouse(0, agent, 'm')));
+    h.wait_for("E[<0;3;2m", 10);
+    assert_eq!(reports(&h, "wrk").len(), 9, "{}", h.screen().join("\n"));
+}
+
+/// An ordinary popup over a pane whose program uses the mouse too: each gets its own, and
+/// neither is left with a button held when the popup comes or goes.
+#[test]
+fn a_popup_keeps_the_mouse_from_whats_behind_it() {
+    let Some(core) = Core::start("pm") else { return };
+    core.config(
+        "[sidebar]\nmode = \"hidden\"\n[tab_bar]\nstyle = \"plain\"\nposition = \"top\"\n\
+         [panes]\nstyle = \"plain\"\ntitle = \"off\"\nseparate = false\ninset = 0\n",
+    );
+    let back = mouse_program(&core, "back", SGR_MOTION);
+    let pop = mouse_program(&core, "pop", SGR_MOUSE);
+    let open = format!("\x02:display-popup -E -w 50% -h 12 {pop}\r");
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("$", 10);
+    h.typ(&format!("clear; {back}\r"));
+    inside(&h, "back");
+    // Pressed in the pane, then a popup opens: the pane hears it let go.
+    h.typ(&mouse(0, (3, 20), 'M'));
+    reported(&h, "back", &["E[<0;4;20M"]);
+    h.typ(&open);
+    let (x, y) = inside(&h, "pop");
+    reported(&h, "back", &["E[<0;4;20M", "E[<0;4;20m"]);
+    // That button's release comes over the popup: nobody's.
+    h.typ(&mouse(0, (x + 1, y + 1), 'm'));
+    // A drag that leaves the popup stays its own, at its nearest edge (48 by 10 inside).
+    h.typ(&mouse(0, (x + 1, y + 1), 'M'));
+    h.typ(&mouse(32, (0, 29), 'M'));
+    h.typ(&mouse(0, (99, 2), 'm'));
+    let mut want = vec!["E[<0;2;2M", "E[<32;1;10M", "E[<0;48;1m"];
+    reported(&h, "pop", &want);
+    // On its border and outside it: nothing, for anyone. Shift in it is corgi's.
+    for at in [(x - 1, y), (x, y - 1), (2, 20), (5, 0)] {
+        h.typ(&(mouse(0, at, 'M') + &mouse(0, at, 'm') + &mouse(65, at, 'M') + &mouse(35, at, 'M')));
+    }
+    h.typ(&(mouse(4, (x, y), 'M') + &mouse(4, (x, y), 'm')));
+    h.typ(&(mouse(6, (x, y), 'M') + &mouse(6, (x, y), 'm')));
+    h.typ(&mouse(2, (x, y), 'M'));
+    h.typ(&mouse(2, (x, y), 'm'));
+    want.extend(["E[<2;1;1M", "E[<2;1;1m"]);
+    reported(&h, "pop", &want);
+    h.wait_for(" POPUP ", 5);
+    // A right-click outside it opens the menu of what's there; after it the popup has the keys
+    // and the mouse again.
+    h.typ(&(mouse(2, (2, 20), 'M') + &mouse(2, (2, 20), 'm')));
+    until_gone(&h, " POPUP ");
+    h.typ("\x1b");
+    h.wait_for(" POPUP ", 5);
+    std::thread::sleep(Duration::from_millis(200));
+    h.typ("k");
+    h.typ(&mouse(64, (x + 9, y), 'M'));
+    want.extend(["k", "E[<64;10;1M"]);
+    reported(&h, "pop", &want);
+    // Closed with a button held: its release isn't the pane's, and the next click is.
+    h.typ(&mouse(0, (x, y), 'M'));
+    std::thread::sleep(Duration::from_millis(200));
+    h.typ("q");
+    until_gone(&h, "pop-ready");
+    h.wait_for(" NORMAL ", 5);
+    h.typ(&(mouse(32, (x, y), 'M') + &mouse(0, (x, y), 'm')));
+    h.typ(&(mouse(0, (6, 21), 'M') + &mouse(0, (6, 21), 'm')));
+    reported(&h, "back", &["E[<0;4;20M", "E[<0;4;20m", "E[<0;7;21M", "E[<0;7;21m"]);
+}
+
+/// The popup moves and changes size with the screen: the mouse follows it.
+#[test]
+fn a_popups_mouse_follows_a_resize() {
+    let Some(core) = Core::start("pz") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    let pop = mouse_program(&core, "pop", SGR_MOUSE);
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("$", 10);
+    h.typ(&format!("\x02:display-popup -E -w 50% -h 50% -T sized {pop}\r"));
+    let before = inside(&h, "pop");
+    h.resize(70, 20);
+    h.wait_for(" sized ", 10);
+    let (x, y) = inside(&h, "pop");
+    assert_ne!(before, (x, y));
+    h.typ(&(mouse(0, (x + 3, y + 1), 'M') + &mouse(32, (69, 19), 'M') + &mouse(0, (69, 19), 'm')));
+    // 35 by 10, less the border.
+    reported(&h, "pop", &["E[<0;4;2M", "E[<32;33;8M", "E[<0;33;8m"]);
+}
+
+/// A popup's program that didn't ask for the mouse: clicks do nothing, the wheel scrolls the
+/// popup's history, or is arrow keys in a full-screen program.
+#[test]
+fn the_wheel_in_a_popup_without_the_mouse() {
+    let Some(core) = Core::start("pw") else { return };
+    core.config("[sidebar]\nmode = \"hidden\"\n");
+    let mut h = Corgi::spawn(&core);
+    h.wait_for("$", 10);
+    h.typ(
+        "\x02:display-popup -w 50% -h 12 -T list sh -c 'for i in $(seq 101 160); do echo line-$i; done; read x; echo end-$x'\r",
+    );
+    h.wait_for("line-160", 10);
+    let y = 14;
+    let top = |h: &Corgi| {
+        let s = h.screen();
+        s.iter()
+            .find_map(|l| l.split("line-").nth(1)?.get(..3)?.parse::<u16>().ok())
+    };
+    // Ten rows: the last nine lines, and the cursor's.
+    let shows = |h: &Corgi, want: std::ops::RangeInclusive<u16>| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !top(h).is_some_and(|l| want.contains(&l)) {
+            assert!(Instant::now() < end, "not from {want:?}:\n{}", h.screen().join("\n"));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    shows(&h, 152..=152);
+    // Three rows up. One of them may be empty: core can put one between the history and the
+    // screen when it's attached to while it prints.
+    h.typ(&mouse(64, (50, y), 'M'));
+    shows(&h, 149..=150);
+    h.typ(&mouse(65, (50, y), 'M'));
+    shows(&h, 152..=152);
+    // Clicks and drags, plain or not: nothing. What's typed then is all it gets.
+    for b in [0, 2, 4, 6] {
+        h.typ(&(mouse(b, (50, y), 'M') + &mouse(b + 32, (40, y), 'M') + &mouse(b, (40, y), 'm')));
+    }
+    h.wait_for(" POPUP ", 5);
+    h.typ("typed\r");
+    h.wait_for("end-typed", 10);
+    // It ended, and waits for a key: what it printed can still be scrolled.
+    h.wait_for("exited (0)", 10);
+    h.typ(&mouse(64, (50, y), 'M'));
+    until_gone(&h, "end-typed");
+    h.typ("x");
+    h.wait_for(" NORMAL ", 10);
+
+    let full = mouse_program(&core, "full", "\\e[?1049h\\e[H");
+    h.typ(&format!("\x02:display-popup -E -w 50% -h 12 {full}\r"));
+    let (x, y) = inside(&h, "full");
+    h.typ(&(mouse(0, (x, y), 'M') + &mouse(0, (x, y), 'm') + &mouse(65, (x, y), 'M')));
+    reported(&h, "full", &["E[B", "E[B", "E[B"]);
+}
+
 /// Recovery: the core restarts under corgi (as after `hc update`: programs keep running);
 /// corgi reconnects, and the same shell, with what it printed, takes keys again.
 #[test]

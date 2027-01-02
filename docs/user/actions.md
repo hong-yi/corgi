@@ -82,6 +82,7 @@ The `none` preset binds only `d`, `:`, `?`, `m`, `u` and the prefix twice.
 | A sidebar row | Click: go there. `▾`/`▸`: fold. |
 | The sidebar's right edge | Drag: resize the sidebar. |
 | A toast | Click: go to its pane. |
+| A popup | Wheel: scroll it. |
 | Right-click a pane, tab or sidebar row | Its action menu. |
 
 A program that asks for mouse reports (vim with `mouse=a`, htop) gets the mouse instead; hold Shift for corgi's. `ui.mouse = false` leaves the mouse to your terminal. See [mouse](mouse.md).

@@ -24,9 +24,18 @@ uses the mouse, clicks go to the program; hold `Shift` to get the table above (s
 [below](#programs-that-use-the-mouse)).
 
 While a dialog is open, a click on one of its fields focuses that field, a click on a folder listed
-under a field fills it in, and other clicks are ignored. While a menu is open, any click closes it; pick an entry with its key or `Enter`. While a
-popup is open, left clicks and the wheel do nothing, and the program in the popup doesn't get the
-mouse.
+under a field fills it in, and other clicks are ignored. While a menu is open, any click closes it;
+pick an entry with its key or `Enter`.
+
+### Popups
+
+A popup, such as the one a worker opens in when you click its row, works as a pane does: its
+program gets the mouse if it [asked for it](#programs-that-use-the-mouse), and otherwise the
+[wheel](#the-wheel) scrolls the popup's history. Selecting text with the mouse doesn't work in a
+popup yet.
+
+What's behind an open popup doesn't get the mouse. Outside the popup, left clicks and the wheel do
+nothing, and a right click opens the action menu of what's there.
 
 ## The wheel
 
@@ -61,13 +70,15 @@ and the wheel, in the program's own coordinates and in the format it asked for. 
 with a click are passed on too. Pressing a button in a pane also focuses that pane.
 
 A button pressed in a pane keeps its drag and release in that pane, even if the pointer leaves
-it; positions outside it are given as the pane's nearest edge.
+it; positions outside it are given as the pane's nearest edge. If a popup opens or closes while
+you hold a button, the program the button was pressed in is told it was let go.
 
 Hold `Shift` to keep the mouse for corgi: Shift-drag selects and copies, Shift-click focuses,
 Shift-right-click opens the action menu, as most terminals do with Shift.
 
-corgi passes the mouse on only in normal mode, with the keyboard in the panes. While the sidebar
-has the keyboard, or copy mode, a dialog or a menu is open, corgi keeps the mouse.
+corgi passes the mouse on only in normal mode, with the keyboard in the panes, or to an open
+popup. While the sidebar has the keyboard, or copy mode, a dialog or a menu is open, corgi keeps
+the mouse.
 
 ## Resizing the sidebar
 
@@ -86,6 +97,7 @@ without corgi, and none of the above happens. `C-b R` applies it at once, either
 
 ## Not built yet
 
+- Selecting text in a popup with the mouse.
 - Dragging the dividers between panes to resize them. Use `C-b C-←` and the other resize keys
   ([panes and layouts](panes-and-layouts.md#resizing)).
 - Dragging tabs or workspaces to reorder them.

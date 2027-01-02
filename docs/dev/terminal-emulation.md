@@ -103,8 +103,12 @@ corgi pushes kitty keyboard flags (disambiguate, report alternates) on the host 
   positions.
 
 `app/mouse.rs::mouse_to_program` decides when the program gets the mouse: when it asked and Shift isn't held. A
-pressed button keeps its drag and release in the pane it was pressed in (`App::grab`). A full-screen program that
-didn't ask gets the wheel as three arrow keys. Otherwise the wheel scrolls corgi's view and a drag selects.
+pressed button keeps its drag and release in the pane it was pressed in (`App::grab`); a drag or release of one
+pressed elsewhere isn't passed on. A full-screen program that didn't ask gets the wheel as three arrow keys.
+Otherwise the wheel scrolls corgi's view and a drag selects.
+
+While a popup is open, it's the only terminal the mouse reaches (`App::mouse_rects`). When one opens or closes,
+`App::end_press` sends the release of any button still held to the program it was pressed in.
 
 ## Replies, title and bell
 
